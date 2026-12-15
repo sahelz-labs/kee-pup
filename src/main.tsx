@@ -1,5 +1,19 @@
-import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
+import { lazy, Suspense } from 'react';
+import { createRoot } from 'react-dom/client';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+const App = lazy(() => import('./App.tsx'));
+const LandingPage = lazy(() => import('./pages/LandingPage.tsx'));
+const LegalPage = lazy(() => import('./pages/LegalPage.tsx'));
+
+function resolvePage() {
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/app' || path.startsWith('/app/')) return <App />;
+  if (path === '/privacy') return <LegalPage kind="privacy" />;
+  if (path === '/terms') return <LegalPage kind="terms" />;
+  return <LandingPage />;
+}
+
+createRoot(document.getElementById('root')!).render(
+  <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>{resolvePage()}</Suspense>,
+);

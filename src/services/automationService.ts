@@ -87,6 +87,15 @@ export async function testAutomationWebhook(
   return data;
 }
 
+export async function deleteMyAccount(): Promise<void> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/account', { method: 'DELETE', headers });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Unable to delete your account right now.');
+  }
+}
+
 export async function removeTriggerFromServer(triggerId: string): Promise<void> {
   const headers = await getAuthHeaders();
   await fetch(`/api/triggers/${encodeURIComponent(triggerId)}`, {

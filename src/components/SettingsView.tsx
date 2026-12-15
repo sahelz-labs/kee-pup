@@ -35,6 +35,7 @@ interface SettingsViewProps {
     }>,
   ) => Promise<void>;
   onSignOut: () => Promise<void>;
+  onDeleteAccount: () => Promise<void>;
   onDevicesCountChange?: (count: number) => void;
 }
 
@@ -57,6 +58,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onActivatePaidPlan,
   onUpdateSubscription,
   onSignOut,
+  onDeleteAccount,
   onDevicesCountChange,
 }) => {
   const [categoryMode, setCategoryMode] = useState<CategoryMode>(profile.categoryMode);
@@ -73,6 +75,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [webhookUrl, setWebhookUrl] = useState(profile.webhookUrl || '');
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const handleDeleteAccount = async () => {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDeleteAccount();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Unable to delete your account.');
+      setDeleting(false);
+    }
+  };
 
   useEffect(() => {
     if (focusSubscription) {
@@ -352,6 +368,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </form>
+
+      <section className="bg-white border border-red-200 rounded-xl p-6">
+        <h2 className="text-sm font-semibold text-red-700">Delete account</h2>
+        <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+          Permanently deletes your profile, contacts, occasions, messages, scheduled triggers and
+          subscription records. This cannot be undone.
+        </p>
+        {deleteError && (
+          <p className="mt-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">
+            {deleteError}
+          </p>
+        )}
+        {!confirmingDelete ? (
+          <button
+            type="button"
+            onClick={() => setConfirmingDelete(true)}
+            className="mt-4 px-4 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+          >
+            Delete my account
+          </button>
+        ) : (
+          <div className="mt-4 flex items-center gap-3">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={handleDeleteAccount}
+              className="px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
+            >
+              {deleting ? 'Deleting...' : 'Yes, permanently delete everything'}
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setConfirmingDelete(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+      </section>
+
+      <div className="flex items-center gap-5 text-xs text-slate-500">
+        <a href="/privacy" target="_blank" rel="noreferrer" className="hover:text-slate-900">
+          Privacy Policy
+        </a>
+        <a href="/terms" target="_blank" rel="noreferrer" className="hover:text-slate-900">
+          Terms of Service
+        </a>
+      </div>
     </div>
   );
 };

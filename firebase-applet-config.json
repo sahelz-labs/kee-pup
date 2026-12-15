@@ -1,12 +1,12 @@
 {
-  "projectId": "galvanic-sprite-mhl8x",
-  "appId": "1:115190810899:web:a4816402651f213f2272e6",
-  "apiKey": "AIzaSyCTj5vrcTE8_na6-jsOICW4LRFsaD8gt3I",
-  "authDomain": "galvanic-sprite-mhl8x.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-f63a3319-bbbb-4ee6-852e-99bc8f090c5a",
-  "storageBucket": "galvanic-sprite-mhl8x.firebasestorage.app",
-  "messagingSenderId": "115190810899",
-  "measurementId": "",
-  "oAuthClientId": "115190810899-drl1ejc09f9ptietlpcklcddpgj37gel.apps.googleusercontent.com",
+  "projectId": "kee-pup",
+  "appId": "1:1092660051361:web:68643fbfad87189fc8dfe0",
+  "apiKey": "AIzaSyAvKaxHPp8q0VxFgOXYf73of5lsxtgFQsQ",
+  "authDomain": "kee-pup.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "kee-pup.firebasestorage.app",
+  "messagingSenderId": "1092660051361",
+  "measurementId": "G-M3T96BVLZL",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }

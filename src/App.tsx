@@ -35,6 +35,7 @@ import {
 } from './services/firestoreService';
 import {
   fetchServerCapabilities,
+  deleteMyAccount,
   removeTriggerFromServer,
   syncOccasionRemindersWithServer,
   syncTriggersWithServer,
@@ -323,6 +324,12 @@ function KeePupShell() {
   };
 
   const handleSignOut = async () => {
+    await signOut(auth);
+    setHasAutoPlayedBriefing(false);
+  };
+
+  const handleDeleteAccount = async () => {
+    await deleteMyAccount();
     await signOut(auth);
     setHasAutoPlayedBriefing(false);
   };
@@ -806,6 +813,7 @@ function KeePupShell() {
               onActivatePaidPlan={handleActivatePaidPlan}
               onUpdateSubscription={handleUpdateSubscription}
               onSignOut={handleSignOut}
+              onDeleteAccount={handleDeleteAccount}
               onDevicesCountChange={(count) =>
                 setCapabilities((prev) => ({ ...prev, subscribedDevicesCount: count }))
               }

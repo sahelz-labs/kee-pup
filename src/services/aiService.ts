@@ -13,6 +13,15 @@ import type {
   VoiceName,
 } from '../types';
 import { SPECIAL_MESSAGES_LIBRARY } from '../data/specialMessages';
+import { auth } from '../firebase';
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const token = await auth.currentUser?.getIdToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
 
 export interface AgentParseResponse {
   reply: string;
@@ -34,7 +43,7 @@ export async function scanContactsFromImage(params: {
 }): Promise<{ reply: string; contacts: ScannedContactCandidate[] }> {
   const res = await fetch('/api/ai/scan-contacts-image', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await getAuthHeaders(),
     body: JSON.stringify({
       ...params,
       allowedMode: params.allowedMode === 'unset' ? 'both' : params.allowedMode,
@@ -61,7 +70,7 @@ export async function parseWithAgent(
 ): Promise<AgentParseResponse> {
   const res = await fetch('/api/ai/agent-parse', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await getAuthHeaders(),
     body: JSON.stringify({
       messages,
       allowedMode: allowedMode === 'unset' ? 'both' : allowedMode,
@@ -133,7 +142,7 @@ export async function personalizeLibraryMessage(params: {
 }): Promise<{ subject: string; body: string; toneUsed: string }> {
   const res = await fetch('/api/ai/personalize-library-message', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await getAuthHeaders(),
     body: JSON.stringify(params),
   });
   const data = await res.json();
@@ -163,7 +172,7 @@ export async function recommendLibraryMessages(params: {
 > {
   const res = await fetch('/api/ai/recommend-library-messages', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await getAuthHeaders(),
     body: JSON.stringify({
       ...params,
       libraryIndex: SPECIAL_MESSAGES_LIBRARY.map((m) => ({
@@ -189,7 +198,7 @@ export async function transcribeVoiceNote(
 ): Promise<string> {
   const res = await fetch('/api/ai/transcribe', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await getAuthHeaders(),
     body: JSON.stringify({ audioBase64, mimeType }),
   });
   const data = await res.json();
@@ -209,7 +218,7 @@ export async function generatePersonalizedMessage(params: {
 }): Promise<{ subject: string; body: string; toneUsed: string }> {
   const res = await fetch('/api/ai/generate-message', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await getAuthHeaders(),
     body: JSON.stringify(params),
   });
   const data = await res.json();
@@ -237,7 +246,7 @@ export async function fetchVoiceBriefing(params: {
 }> {
   const res = await fetch('/api/ai/voice-briefing', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await getAuthHeaders(),
     body: JSON.stringify(params),
   });
   const data = await res.json();
@@ -259,7 +268,7 @@ export async function fetchRelationshipInsights(params: {
 }): Promise<RelationshipInsight[]> {
   const res = await fetch('/api/ai/relationship-insights', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await getAuthHeaders(),
     body: JSON.stringify(params),
   });
   const data = await res.json();

@@ -7,26 +7,159 @@ import os from 'os';
 import path from 'path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import * as webpush from 'web-push';
+import { cert, getApps, initializeApp as initializeAdminApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import {
+  getFirestore as getAdminFirestore,
+  type Firestore,
+  type Query,
+  type QueryDocumentSnapshot,
+} from 'firebase-admin/firestore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+if (IS_PRODUCTION && !process.env.SUBSCRIPTION_SIGNING_SECRET) {
+  console.warn(
+    '[kee-pup] SUBSCRIPTION_SIGNING_SECRET is not set. A random key is used, so subscription signatures will not survive a restart.',
+  );
+}
 const SUBSCRIPTION_SIGNING_KEY =
   process.env.SUBSCRIPTION_SIGNING_SECRET || crypto.randomBytes(32).toString('hex');
 
 const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
-const firebaseProjectId: string = (() => {
+const firebaseWebConfig: { projectId: string; firestoreDatabaseId: string } = (() => {
   try {
     const raw = fs.readFileSync(firebaseConfigPath, 'utf8');
-    return JSON.parse(raw).projectId || '';
+    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    return {
+      projectId: parsed.projectId || '',
+      firestoreDatabaseId: parsed.firestoreDatabaseId || '(default)',
+    };
   } catch {
-    return '';
+    return { projectId: '', firestoreDatabaseId: '(default)' };
   }
 })();
+const firebaseProjectId: string = firebaseWebConfig.projectId;
+
+// Firebase Admin is used for durable server state (triggers, push subscriptions, VAPID keys)
+// and for account deletion. Provide the service account JSON via FIREBASE_SERVICE_ACCOUNT_JSON.
+const adminApp = (() => {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!raw) return null;
+  try {
+    const serviceAccount = JSON.parse(raw) as { project_id?: string };
+    return (
+      getApps()[0] ??
+      initializeAdminApp({
+        credential: cert(serviceAccount as Parameters<typeof cert>[0]),
+        projectId: firebaseProjectId || serviceAccount.project_id,
+      })
+    );
+  } catch (err) {
+    console.error('[kee-pup] FIREBASE_SERVICE_ACCOUNT_JSON is invalid:', err);
+    return null;
+  }
+})();
+const adminDb: Firestore | null = adminApp
+  ? getAdminFirestore(adminApp, firebaseWebConfig.firestoreDatabaseId)
+  : null;
+
+if (!adminDb) {
+  console.warn(
+    IS_PRODUCTION
+      ? '[kee-pup] FIREBASE_SERVICE_ACCOUNT_JSON is missing: scheduled triggers and push subscriptions will NOT persist across restarts.'
+      : '[kee-pup] No Firebase service account configured; using local temp files for server state (dev only).',
+  );
+}
+
+const SERVER_STATE_COLLECTIONS = {
+  triggers: 'server_triggers',
+  pushSubs: 'server_push_subscriptions',
+  occasionReminders: 'server_occasion_reminders',
+  vapid: 'server_config',
+} as const;
+
+// Writes are serialized so concurrent saves cannot reorder.
+let persistChain: Promise<void> = Promise.resolve();
+const persistedSnapshots: Record<string, Map<string, string>> = {};
+
+/**
+ * Syncs an in-memory record map to a Firestore collection, writing only changed documents and
+ * deleting removed ones. Falls back to a local JSON file when Firebase Admin is not configured.
+ */
+function persistCollection(
+  name: string,
+  data: Record<string, unknown>,
+  fallbackFilePath: string,
+): void {
+  if (!adminDb) {
+    try {
+      fs.writeFileSync(fallbackFilePath, JSON.stringify(data, null, 2), 'utf8');
+    } catch {
+      // Non-fatal in read-only containers
+    }
+    return;
+  }
+  const db = adminDb;
+  persistChain = persistChain
+    .then(async () => {
+      const previous = persistedSnapshots[name] ?? new Map<string, string>();
+      const next = new Map<string, string>();
+      const writes: Promise<unknown>[] = [];
+      for (const [key, value] of Object.entries(data)) {
+        const serialized = JSON.stringify(value);
+        next.set(key, serialized);
+        if (previous.get(key) !== serialized) {
+          writes.push(db.collection(name).doc(encodeURIComponent(key)).set({ data: serialized, key }));
+        }
+      }
+      for (const key of previous.keys()) {
+        if (!next.has(key)) {
+          writes.push(db.collection(name).doc(encodeURIComponent(key)).delete());
+        }
+      }
+      await Promise.all(writes);
+      persistedSnapshots[name] = next;
+    })
+    .catch((err) => {
+      console.error(`[kee-pup] Failed to persist ${name}:`, err);
+    });
+}
+
+async function loadCollection<T>(name: string, fallbackFilePath: string): Promise<Record<string, T>> {
+  if (!adminDb) {
+    try {
+      if (fs.existsSync(fallbackFilePath)) {
+        return JSON.parse(fs.readFileSync(fallbackFilePath, 'utf8')) as Record<string, T>;
+      }
+    } catch {
+      // fall through to empty
+    }
+    return {};
+  }
+  try {
+    const snap = await adminDb.collection(name).get();
+    const result: Record<string, T> = {};
+    const snapshot = new Map<string, string>();
+    snap.forEach((docSnap: QueryDocumentSnapshot) => {
+      const row = docSnap.data() as { data?: string; key?: string };
+      if (!row.data || !row.key) return;
+      result[row.key] = JSON.parse(row.data) as T;
+      snapshot.set(row.key, row.data);
+    });
+    persistedSnapshots[name] = snapshot;
+    return result;
+  } catch (err) {
+    console.error(`[kee-pup] Failed to load ${name}:`, err);
+    return {};
+  }
+}
 
 interface AuthedRequest extends Request {
   authUser?: {
@@ -228,26 +361,9 @@ interface ServerTriggerRecord {
 const TRIGGERS_STORE_PATH = path.resolve(os.tmpdir(), 'keepup_scheduled_triggers.json');
 let triggerStore: Record<string, ServerTriggerRecord> = {};
 
-function loadTriggerStore() {
-  try {
-    if (fs.existsSync(TRIGGERS_STORE_PATH)) {
-      const raw = fs.readFileSync(TRIGGERS_STORE_PATH, 'utf8');
-      triggerStore = JSON.parse(raw) as Record<string, ServerTriggerRecord>;
-    }
-  } catch {
-    triggerStore = {};
-  }
-}
-
 function saveTriggerStore() {
-  try {
-    fs.writeFileSync(TRIGGERS_STORE_PATH, JSON.stringify(triggerStore, null, 2), 'utf8');
-  } catch {
-    // Non-fatal in read-only containers
-  }
+  persistCollection(SERVER_STATE_COLLECTIONS.triggers, triggerStore, TRIGGERS_STORE_PATH);
 }
-
-loadTriggerStore();
 
 // --- Web Push (VAPID) Out-of-App Notification Engine ---
 interface StoredPushSubscription {
@@ -274,12 +390,26 @@ const VAPID_KEYS_PATH = path.resolve(os.tmpdir(), 'keepup_vapid_keys.json');
 const PUSH_SUBS_PATH = path.resolve(os.tmpdir(), 'keepup_push_subscriptions.json');
 const OCCASION_REMINDERS_PATH = path.resolve(os.tmpdir(), 'keepup_occasion_reminders.json');
 
-function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string } {
+async function resolveVapidKeys(): Promise<{ publicKey: string; privateKey: string }> {
   if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
     return {
       publicKey: process.env.VAPID_PUBLIC_KEY,
       privateKey: process.env.VAPID_PRIVATE_KEY,
     };
+  }
+  if (adminDb) {
+    try {
+      const snap = await adminDb.collection(SERVER_STATE_COLLECTIONS.vapid).doc('vapid').get();
+      const stored = snap.data() as { publicKey?: string; privateKey?: string } | undefined;
+      if (stored?.publicKey && stored?.privateKey) {
+        return { publicKey: stored.publicKey, privateKey: stored.privateKey };
+      }
+      const created = webpush.generateVAPIDKeys();
+      await adminDb.collection(SERVER_STATE_COLLECTIONS.vapid).doc('vapid').set(created);
+      return created;
+    } catch (err) {
+      console.error('[kee-pup] Failed to load/store VAPID keys in Firestore:', err);
+    }
   }
   try {
     if (fs.existsSync(VAPID_KEYS_PATH)) {
@@ -303,59 +433,40 @@ function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string } {
   return keys;
 }
 
-const vapidKeys = loadOrCreateVapidKeys();
-webpush.setVapidDetails(
-  process.env.VAPID_SUBJECT || 'mailto:notifications@keepup.app',
-  vapidKeys.publicKey,
-  vapidKeys.privateKey,
-);
+let vapidKeys: { publicKey: string; privateKey: string } = { publicKey: '', privateKey: '' };
 
 let pushSubsStore: Record<string, StoredPushSubscription[]> = {};
 let occasionRemindersStore: Record<string, StoredOccasionReminder> = {};
 
-function loadPushData() {
-  try {
-    if (fs.existsSync(PUSH_SUBS_PATH)) {
-      pushSubsStore = JSON.parse(fs.readFileSync(PUSH_SUBS_PATH, 'utf8')) as Record<
-        string,
-        StoredPushSubscription[]
-      >;
-    }
-  } catch {
-    pushSubsStore = {};
-  }
-  try {
-    if (fs.existsSync(OCCASION_REMINDERS_PATH)) {
-      occasionRemindersStore = JSON.parse(
-        fs.readFileSync(OCCASION_REMINDERS_PATH, 'utf8'),
-      ) as Record<string, StoredOccasionReminder>;
-    }
-  } catch {
-    occasionRemindersStore = {};
-  }
-}
-
 function savePushSubsStore() {
-  try {
-    fs.writeFileSync(PUSH_SUBS_PATH, JSON.stringify(pushSubsStore, null, 2), 'utf8');
-  } catch {
-    // Non-fatal
-  }
+  persistCollection(SERVER_STATE_COLLECTIONS.pushSubs, pushSubsStore, PUSH_SUBS_PATH);
 }
 
 function saveOccasionRemindersStore() {
-  try {
-    fs.writeFileSync(
-      OCCASION_REMINDERS_PATH,
-      JSON.stringify(occasionRemindersStore, null, 2),
-      'utf8',
-    );
-  } catch {
-    // Non-fatal
-  }
+  persistCollection(
+    SERVER_STATE_COLLECTIONS.occasionReminders,
+    occasionRemindersStore,
+    OCCASION_REMINDERS_PATH,
+  );
 }
 
-loadPushData();
+/** Loads all durable server state and configures web push. Must complete before listening. */
+async function initServerState(): Promise<void> {
+  [triggerStore, pushSubsStore, occasionRemindersStore] = await Promise.all([
+    loadCollection<ServerTriggerRecord>(SERVER_STATE_COLLECTIONS.triggers, TRIGGERS_STORE_PATH),
+    loadCollection<StoredPushSubscription[]>(SERVER_STATE_COLLECTIONS.pushSubs, PUSH_SUBS_PATH),
+    loadCollection<StoredOccasionReminder>(
+      SERVER_STATE_COLLECTIONS.occasionReminders,
+      OCCASION_REMINDERS_PATH,
+    ),
+  ]);
+  vapidKeys = await resolveVapidKeys();
+  webpush.setVapidDetails(
+    process.env.VAPID_SUBJECT || 'mailto:notifications@keepup.app',
+    vapidKeys.publicKey,
+    vapidKeys.privateKey,
+  );
+}
 
 async function sendPushToUser(
   uid: string,
@@ -424,7 +535,7 @@ async function processDueOccasionRemindersLoop() {
         const res = await sendPushToUser(rec.ownerId, {
           title: `Kee Pup Reminder: ${rec.title}`,
           body: `${when} (${rec.monthDay}) — Open Kee Pup to send or schedule a personalized wish for ${rec.contactName}.`,
-          url: '/',
+          url: '/app',
           tag: `occ-${rec.id}-${todayIso}`,
         });
         if (res.sent > 0) {
@@ -607,7 +718,7 @@ async function processDueTriggersLoop() {
             postStatus === 'delivered'
               ? `${rec.subject} — ${rec.deliveryNote}`
               : `${rec.subject} is due now (${rec.channel.toUpperCase()}). Tap to review or send.`,
-          url: '/',
+          url: '/app',
           tag: `trg-${rec.id}`,
         });
         changed = true;
@@ -692,9 +803,106 @@ function parseGeminiError(err: unknown): { status: number; message: string } {
   };
 }
 
+// Simple in-memory per-user rate limiter for the (billable) AI endpoints.
+const AI_RATE_WINDOW_MS = 60_000;
+const AI_RATE_MAX_REQUESTS = Number(process.env.AI_RATE_LIMIT_PER_MINUTE || 30);
+const aiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function aiRateLimit(req: AuthedRequest, res: Response, next: NextFunction) {
+  const key = req.authUser?.uid || req.ip || 'anonymous';
+  const now = Date.now();
+  const bucket = aiRateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    aiRateBuckets.set(key, { count: 1, resetAt: now + AI_RATE_WINDOW_MS });
+    next();
+    return;
+  }
+  bucket.count += 1;
+  if (bucket.count > AI_RATE_MAX_REQUESTS) {
+    res.setHeader('Retry-After', String(Math.ceil((bucket.resetAt - now) / 1000)));
+    res.status(429).json({ error: 'Too many AI requests. Please wait a minute and try again.' });
+    return;
+  }
+  next();
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, bucket] of aiRateBuckets) {
+    if (bucket.resetAt <= now) aiRateBuckets.delete(key);
+  }
+}, AI_RATE_WINDOW_MS).unref();
+
+async function deleteQueryInBatches(query: Query): Promise<void> {
+  if (!adminDb) return;
+  for (;;) {
+    const snap = await query.limit(400).get();
+    if (snap.empty) return;
+    const batch = adminDb.batch();
+    snap.docs.forEach((d: QueryDocumentSnapshot) => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
 async function startServer() {
+  await initServerState();
+
   const app = express();
   app.use(express.json({ limit: '12mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      persistence: adminDb ? 'firestore' : 'local-temp-files',
+      geminiConfigured: Boolean(clients),
+    });
+  });
+
+  // Every AI endpoint is billable, so it requires a signed-in user and is rate limited.
+  app.use('/api/ai', requireFirebaseUser, aiRateLimit);
+
+  app.delete('/api/account', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    if (!adminDb || !adminApp) {
+      res.status(503).json({
+        error: 'Account deletion is not available because the server has no Firebase Admin credentials.',
+      });
+      return;
+    }
+    const uid = req.authUser!.uid;
+    try {
+      const ownerCollections = [
+        'personal_contacts',
+        'business_contacts',
+        'occasions',
+        'messages',
+        'scheduled_triggers',
+        'payment_transactions',
+        'activities',
+      ];
+      for (const name of ownerCollections) {
+        await deleteQueryInBatches(adminDb.collection(name).where('ownerId', '==', uid));
+      }
+      await adminDb.collection('users').doc(uid).delete();
+      await adminDb.collection('subscriptions').doc(uid).delete();
+
+      for (const [id, rec] of Object.entries(triggerStore)) {
+        if (rec.ownerId === uid) delete triggerStore[id];
+      }
+      delete pushSubsStore[uid];
+      for (const key of Object.keys(occasionRemindersStore)) {
+        if (key.startsWith(`${uid}:`)) delete occasionRemindersStore[key];
+      }
+      saveTriggerStore();
+      savePushSubsStore();
+      saveOccasionRemindersStore();
+
+      await getAdminAuth(adminApp).deleteUser(uid);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[kee-pup] Account deletion failed:', err);
+      res.status(500).json({ error: 'Unable to delete your account right now. Please try again.' });
+    }
+  });
 
   // Start background trigger check every 15 seconds & occasion push check every 60 seconds
   setInterval(() => {
@@ -767,7 +975,7 @@ async function startServer() {
     const result = await sendPushToUser(uid, {
       title: 'Kee Pup Out-of-App Notifications Active',
       body: 'You will receive reminders for birthdays, customer milestones, and scheduled messages even when the app is closed.',
-      url: '/',
+      url: '/app',
       tag: `keepup-test-${Date.now()}`,
     });
     if (result.sent === 0) {
@@ -966,8 +1174,8 @@ async function startServer() {
 
       const params = new URLSearchParams({
         mode: autoRenew ? 'subscription' : 'payment',
-        success_url: `${appOrigin}/?stripe_session_id={CHECKOUT_SESSION_ID}&plan=${plan}`,
-        cancel_url: `${appOrigin}/?stripe_cancelled=1`,
+        success_url: `${appOrigin}/app?stripe_session_id={CHECKOUT_SESSION_ID}&plan=${plan}&auto_renew=${autoRenew ? '1' : '0'}`,
+        cancel_url: `${appOrigin}/app?stripe_cancelled=1`,
         'line_items[0][quantity]': '1',
         'line_items[0][price_data][currency]': 'usd',
         'line_items[0][price_data][unit_amount]': unitAmountCents,
@@ -1052,21 +1260,34 @@ async function startServer() {
         const sessionData = (await stripeResp.json()) as {
           payment_status?: string;
           client_reference_id?: string;
+          amount_total?: number;
           id?: string;
         };
         if (!stripeResp.ok || sessionData.payment_status !== 'paid') {
           res.status(402).json({ error: 'Stripe payment has not been confirmed yet.' });
           return;
         }
-        if (sessionData.client_reference_id && sessionData.client_reference_id !== uid) {
+        if (sessionData.client_reference_id !== uid) {
           res.status(403).json({ error: 'Stripe session does not belong to this account.' });
+          return;
+        }
+        // The amount actually charged must match the plan being activated.
+        if (sessionData.amount_total !== Math.round(priceUsd * 100)) {
+          res.status(402).json({ error: 'Stripe payment amount does not match the selected plan.' });
           return;
         }
         verificationMode = 'stripe_live';
         paymentMethodLabel = 'Stripe Verified Checkout';
         transactionId = `tx_${String(sessionData.id || crypto.randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '')}`;
       } else {
-        // Validate checkout fields transiently without ever storing PAN or CVC
+        // Without Stripe there is no real charge, so this path must never grant paid access in production.
+        if (IS_PRODUCTION) {
+          res.status(503).json({
+            error: 'Online payments are not available yet. Please try again later.',
+          });
+          return;
+        }
+        // Dev only: validate checkout fields transiently without ever storing PAN or CVC
         const cleanDigits = cardNumber.replace(/\D/g, '');
         if (cardholderName.trim().length < 2) {
           res.status(400).json({ error: 'Enter the cardholder name.' });
@@ -1878,7 +2099,8 @@ Upcoming occasions: ${JSON.stringify((upcomingOccasions || []).slice(0, 12))}`,
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (!IS_PRODUCTION) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
