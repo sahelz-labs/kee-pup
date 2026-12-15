@@ -13,8 +13,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Push to sahelz-labs
         run: |
-          git remote add mirror https://x-access-token:${{ secrets.MIRROR_TOKEN }}@github.com/sahelz-labs/Kee-pup.git
-          git push --mirror mirror
+          git push --mirror https://x-access-token:${{ secrets.MIRROR_TOKEN }}@github.com/sahelz-labs/Kee-pup.git
