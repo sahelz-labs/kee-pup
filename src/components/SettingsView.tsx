@@ -410,7 +410,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </section>
 
-      <div className="flex items-center gap-5 text-xs text-slate-500">
+      <div className="flex flex-wrap items-center gap-5 text-xs text-slate-500">
+        <a href="/onboarding?force=true" className="text-teal-700 font-medium hover:underline">
+          Re-run Setup Wizard
+        </a>
         <a href="/privacy" target="_blank" rel="noreferrer" className="hover:text-slate-900">
           Privacy Policy
         </a>

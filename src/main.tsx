@@ -8,7 +8,7 @@ const LegalPage = lazy(() => import('./pages/LegalPage.tsx'));
 
 function resolvePage() {
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
-  if (path === '/app' || path.startsWith('/app/')) return <App />;
+  if (path === '/app' || path.startsWith('/app/') || path === '/onboarding') return <App />;
   if (path === '/privacy') return <LegalPage kind="privacy" />;
   if (path === '/terms') return <LegalPage kind="terms" />;
   return <LandingPage />;

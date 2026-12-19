@@ -109,6 +109,15 @@ function KeePupShell() {
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [savingOnboarding, setSavingOnboarding] = useState(false);
+  const [forceOnboarding, setForceOnboarding] = useState<boolean>(() => {
+    const path = window.location.pathname.replace(/\/+$/, '');
+    const params = new URLSearchParams(window.location.search);
+    return (
+      path === '/onboarding' ||
+      params.get('force') === 'true' ||
+      params.get('onboarding') === '1'
+    );
+  });
 
   const [personalContacts, setPersonalContacts] = useState<PersonalContact[]>([]);
   const [businessContacts, setBusinessContacts] = useState<BusinessContact[]>([]);
@@ -431,6 +440,10 @@ function KeePupShell() {
         defaultPersonalChannel: result.defaultPersonalChannel,
         defaultBusinessChannel: result.defaultBusinessChannel,
       });
+      if (forceOnboarding) {
+        setForceOnboarding(false);
+        window.history.replaceState({}, document.title, '/app');
+      }
     } finally {
       setSavingOnboarding(false);
     }
@@ -457,7 +470,7 @@ function KeePupShell() {
     );
   }
 
-  if (!profile || profile.categoryMode === 'unset') {
+  if (!profile || profile.categoryMode === 'unset' || forceOnboarding) {
     return (
       <CategoryOnboarding
         userName={user.displayName || 'there'}

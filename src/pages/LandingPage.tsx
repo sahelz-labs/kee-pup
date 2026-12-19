@@ -899,7 +899,18 @@ const LandingPage: React.FC = () => {
       </main>
 
       <footer className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-8 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
-        <span>&copy; {new Date().getFullYear()} Kee Pup · Personal &amp; Business Relationship Assistant</span>
+        <span>
+          &copy; {new Date().getFullYear()} Kee Pup · A{' '}
+          <a
+            href="https://sahelzlabs.com"
+            target="_blank"
+            rel="noreferrer"
+            className="underline hover:text-slate-900 dark:hover:text-slate-100"
+          >
+            Sahelz Labs
+          </a>{' '}
+          product
+        </span>
         <div className="flex items-center gap-5">
           <a href="/privacy" className="hover:text-slate-900 dark:hover:text-slate-100">
             Privacy Policy
