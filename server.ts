@@ -858,6 +858,94 @@ async function startServer() {
     });
   });
 
+  // Public Android launch waitlist signup (rate-limited by IP, backed by Firestore + Resend)
+  const waitlistBuckets = new Map<string, { count: number; resetAt: number }>();
+  app.post('/api/waitlist', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const bucket = waitlistBuckets.get(ip);
+    if (!bucket || bucket.resetAt <= now) {
+      waitlistBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+    } else {
+      bucket.count += 1;
+      if (bucket.count > 5) {
+        res.status(429).json({ error: 'Too many requests. Please wait a minute and try again.' });
+        return;
+      }
+    }
+
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const platform = req.body?.platform === 'web' ? 'web' : 'android';
+    if (!rawEmail || rawEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    try {
+      const record = {
+        email: rawEmail,
+        platform,
+        createdAtIso: new Date().toISOString(),
+      };
+
+      if (adminDb) {
+        const docId = crypto.createHash('sha256').update(rawEmail).digest('hex').slice(0, 32);
+        await adminDb.collection('android_waitlist').doc(docId).set(record, { merge: true });
+      } else {
+        const tmpPath = path.resolve(os.tmpdir(), 'keepup_android_waitlist.json');
+        let list: typeof record[] = [];
+        try {
+          if (fs.existsSync(tmpPath)) {
+            list = JSON.parse(fs.readFileSync(tmpPath, 'utf8')) as typeof record[];
+          }
+        } catch {
+          list = [];
+        }
+        if (!list.some((item) => item.email === rawEmail)) {
+          list.push(record);
+          fs.writeFileSync(tmpPath, JSON.stringify(list, null, 2), 'utf8');
+        }
+      }
+
+      let emailSent = false;
+      if (process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL) {
+        const emailResp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: process.env.RESEND_FROM_EMAIL,
+            to: [rawEmail],
+            subject: 'You are on the Kee Pup Android launch list',
+            text: [
+              'Hi there,',
+              '',
+              'Thanks for joining the Kee Pup Android early-access list! We will email you as soon as the Android app is live on Google Play.',
+              '',
+              'In the meantime, you can start using Kee Pup right now on the Web App (with a 30-day free trial, no card required) — your contacts, occasions, and reminders will sync automatically when Android launches.',
+              '',
+              '— The Kee Pup Team',
+            ].join('\n'),
+          }),
+        });
+        emailSent = emailResp.ok;
+      }
+
+      res.json({
+        ok: true,
+        emailSent,
+        message: emailSent
+          ? 'You are on the list! Check your inbox for confirmation.'
+          : 'You are on the list! We will notify you as soon as Android launches.',
+      });
+    } catch (err) {
+      console.error('[kee-pup] Waitlist error:', err);
+      res.status(500).json({ error: 'Unable to save your request right now. Please try again.' });
+    }
+  });
+
   // Every AI endpoint is billable, so it requires a signed-in user and is rate limited.
   app.use('/api/ai', requireFirebaseUser, aiRateLimit);
 

@@ -39,7 +39,7 @@ const PrivacyContent: React.FC = () => (
         reminders.
       </p>
       <p>
-        <strong>Billing:</strong> payments are handled by Stripe (web) or Google Play (Android). We
+        <strong>Billing:</strong> payments are handled by Flutterwave (web) or Google Play (Android). We
         do not store full card numbers.
       </p>
     </Section>
@@ -57,8 +57,8 @@ const PrivacyContent: React.FC = () => (
     </Section>
     <Section title="Service providers">
       <p>
-        We use Google Firebase (authentication and database), Google Gemini (AI), Stripe and Google
-        Play (payments), and, if you enable them, Resend (email) and Twilio (SMS).
+        We use Google Firebase (authentication and database), Google Gemini (AI), Flutterwave and
+        Google Play (payments), and, if you enable them, Resend (email) and Twilio (SMS).
       </p>
     </Section>
     <Section title="Your choices and deleting your data">
