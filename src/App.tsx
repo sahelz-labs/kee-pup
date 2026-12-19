@@ -10,7 +10,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { auth, googleProvider, testConnection } from './firebase';
 import {
   activatePaidSubscription,
@@ -212,6 +219,11 @@ function KeePupShell() {
   useEffect(() => {
     initPwaServiceWorker();
     void testConnection();
+    void getRedirectResult(auth).catch((err) => {
+      setAuthError(
+        err instanceof Error ? err.message : 'Unable to complete Google sign-in.',
+      );
+    });
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       if (!firebaseUser) {
@@ -269,6 +281,13 @@ function KeePupShell() {
             window.history.replaceState({}, document.title, window.location.pathname);
           }
         }
+      } catch (err) {
+        setAuthError(
+          err instanceof Error
+            ? `Unable to load workspace: ${err.message}`
+            : 'Unable to load workspace. Make sure Firestore rules are published.',
+        );
+        await signOut(auth);
       } finally {
         setLoadingWorkspace(false);
         setAuthReady(true);
@@ -314,10 +333,24 @@ function KeePupShell() {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Unable to sign in with Google right now.',
-      );
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Domain "${window.location.hostname}" is not authorized in Firebase Auth. Add it under Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else {
+        setAuthError(
+          err instanceof Error ? err.message : 'Unable to sign in with Google right now.',
+        );
+      }
     } finally {
       setSigningIn(false);
     }
