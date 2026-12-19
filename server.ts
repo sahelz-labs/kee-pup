@@ -7,7 +7,6 @@ import os from 'os';
 import path from 'path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
 import * as webpush from 'web-push';
 import { cert, getApps, initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
@@ -756,51 +755,146 @@ function detectCardBrand(digits: string): string {
   return 'Card';
 }
 
-function getGeminiClients() {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return null;
-  }
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-  const ttsAi = new GoogleGenAI({
-    apiKey,
-    apiVersion: 'v1beta',
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-  return { ai, ttsAi };
+const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+const OPENAI_VISION_MODEL = process.env.OPENAI_VISION_MODEL || OPENAI_MODEL;
+const OPENAI_TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1';
+const OPENAI_TTS_MODEL = process.env.OPENAI_TTS_MODEL || 'tts-1';
+
+function getOpenAiKey(): string {
+  return (process.env.OPENAI_API_KEY || '').trim();
 }
 
-const clients = getGeminiClients();
+const VOICE_MAP: Record<string, string> = {
+  Kore: 'nova',
+  Puck: 'echo',
+  Charon: 'onyx',
+  Fenrir: 'fable',
+  Zephyr: 'alloy',
+};
 
-function parseGeminiError(err: unknown): { status: number; message: string } {
+class OpenAiHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function parseOpenAiError(err: unknown): { status: number; message: string } {
+  if (err instanceof OpenAiHttpError) {
+    return { status: err.status, message: err.message };
+  }
   const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
+  if (msg.includes('401') || msg.includes('invalid_api_key')) {
     return {
-      status: 403,
-      message: 'Gemini API key is invalid or missing. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      status: 401,
+      message: 'OpenAI API key is invalid or missing. Please verify OPENAI_API_KEY.',
     };
   }
-  if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+  if (msg.includes('429') || msg.includes('rate_limit') || msg.includes('insufficient_quota')) {
     return {
       status: 429,
-      message: 'Gemini API rate limit or quota reached. Please wait a moment and try again.',
+      message: 'OpenAI API rate limit or quota reached. Please check billing or wait a moment.',
     };
   }
   return {
     status: 500,
-    message: msg || 'Unexpected error communicating with Gemini API.',
+    message: msg || 'Unexpected error communicating with OpenAI API.',
   };
+}
+
+async function openAiChatJson<T>(params: {
+  system: string;
+  userContent: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
+  model?: string;
+}): Promise<T> {
+  const apiKey = getOpenAiKey();
+  if (!apiKey) {
+    throw new OpenAiHttpError(503, 'OpenAI API key is not configured on the server.');
+  }
+  const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: params.model || OPENAI_MODEL,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: `${params.system}\nReturn valid JSON only.` },
+        { role: 'user', content: params.userContent },
+      ],
+    }),
+  });
+  const data = (await resp.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { message?: string };
+  };
+  if (!resp.ok) {
+    throw new OpenAiHttpError(resp.status, data.error?.message || `OpenAI HTTP ${resp.status}`);
+  }
+  const raw = data.choices?.[0]?.message?.content?.trim() || '{}';
+  return JSON.parse(raw) as T;
+}
+
+async function openAiTranscribe(audioBase64: string, mimeType: string): Promise<string> {
+  const apiKey = getOpenAiKey();
+  if (!apiKey) {
+    throw new OpenAiHttpError(503, 'OpenAI API key is not configured on the server.');
+  }
+  const cleanB64 = audioBase64.includes(',') ? audioBase64.split(',')[1] : audioBase64;
+  const buf = Buffer.from(cleanB64, 'base64');
+  const ext = mimeType.includes('mp4')
+    ? 'mp4'
+    : mimeType.includes('ogg')
+      ? 'ogg'
+      : mimeType.includes('wav')
+        ? 'wav'
+        : mimeType.includes('mpeg') || mimeType.includes('mp3')
+          ? 'mp3'
+          : 'webm';
+  const form = new FormData();
+  form.append('file', new Blob([buf], { type: mimeType }), `voice-note.${ext}`);
+  form.append('model', OPENAI_TRANSCRIBE_MODEL);
+
+  const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: form,
+  });
+  const data = (await resp.json()) as { text?: string; error?: { message?: string } };
+  if (!resp.ok) {
+    throw new OpenAiHttpError(resp.status, data.error?.message || `OpenAI HTTP ${resp.status}`);
+  }
+  return (data.text || '').trim();
+}
+
+async function openAiTts(text: string, voiceName: string): Promise<string> {
+  const apiKey = getOpenAiKey();
+  if (!apiKey) {
+    throw new OpenAiHttpError(503, 'OpenAI API key is not configured on the server.');
+  }
+  const voice = VOICE_MAP[voiceName] || 'nova';
+  const resp = await fetch('https://api.openai.com/v1/audio/speech', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: OPENAI_TTS_MODEL,
+      input: text,
+      voice,
+      response_format: 'mp3',
+    }),
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new OpenAiHttpError(resp.status, errText || `OpenAI TTS HTTP ${resp.status}`);
+  }
+  const arrayBuf = await resp.arrayBuffer();
+  return Buffer.from(arrayBuf).toString('base64');
 }
 
 // Simple in-memory per-user rate limiter for the (billable) AI endpoints.
@@ -854,7 +948,7 @@ async function startServer() {
     res.json({
       ok: true,
       persistence: adminDb ? 'firestore' : 'local-temp-files',
-      geminiConfigured: Boolean(clients),
+      openaiConfigured: Boolean(getOpenAiKey()),
     });
   });
 
@@ -1441,14 +1535,9 @@ async function startServer() {
   // AI AGENT, CAMERA VISION SCANNER & MESSAGE ROUTES
   // =========================================================================
 
-  // 0. Camera / Photo Contact List Scanner via Gemini Multimodal Vision
+  // 0. Camera / Photo Contact List Scanner via OpenAI Vision
   app.post('/api/ai/scan-contacts-image', async (req, res) => {
     try {
-      if (!clients) {
-        res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
-        return;
-      }
-
       const {
         imageBase64,
         mimeType = 'image/jpeg',
@@ -1487,88 +1576,30 @@ Rules:
 - Convert any dates (birthdays, anniversaries, milestones) into "MM-DD" format (e.g., "December 15" or "12/15" -> "12-15"). If a contact has no visible date in the image, leave importantDate as "" and include "Important Date (MM-DD)" in missingFields.
 - Populate phone, email, socialOrChannels, relationship, businessName, location, and notesOrMemories whenever visible in the photo.
 - Do not invent people, phone numbers, or dates that are not visible.
-- Write a helpful summary in "reply" explaining how many contacts were extracted and noting any fields the user should quickly review before adding them to People & Contacts.`;
+- Write a helpful summary in "reply" explaining how many contacts were extracted and noting any fields the user should quickly review before adding them to People & Contacts.
+- Return JSON with shape: { "reply": string, "contacts": Array<{ category: "personal"|"business", name: string, businessName: string, relationship: string, importantDate: string, occasionType: "Birthday"|"Wedding"|"Anniversary"|"Graduation"|"Promotion"|"Customer Milestone"|"Other", importantDateLabel: string, importantDateYear: string, notesOrMemories: string, phone: string, email: string, socialOrChannels: string, giftIdeasOrTier: string, location: string, missingFields: string[] }> }.`;
 
-      const response = await clients.ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: mimeType || 'image/jpeg',
-                data: cleanBase64,
-              },
-            },
-            {
-              text: userHint.trim()
-                ? `Extract all friends, family, or customer/client contacts from this image. User note: ${userHint.trim()}`
-                : 'Extract all friends, family, or customer/client contacts visible in this image.',
-            },
-          ],
-        },
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: { type: Type.STRING },
-              contacts: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    category: { type: Type.STRING, description: 'personal or business' },
-                    name: { type: Type.STRING },
-                    businessName: { type: Type.STRING },
-                    relationship: { type: Type.STRING },
-                    importantDate: { type: Type.STRING, description: 'MM-DD or empty string' },
-                    occasionType: {
-                      type: Type.STRING,
-                      description: 'Birthday, Wedding, Anniversary, Graduation, Promotion, Customer Milestone, or Other',
-                    },
-                    importantDateLabel: { type: Type.STRING },
-                    importantDateYear: { type: Type.STRING },
-                    notesOrMemories: { type: Type.STRING },
-                    phone: { type: Type.STRING },
-                    email: { type: Type.STRING },
-                    socialOrChannels: { type: Type.STRING },
-                    giftIdeasOrTier: { type: Type.STRING },
-                    location: { type: Type.STRING },
-                    missingFields: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                  },
-                  required: [
-                    'category',
-                    'name',
-                    'businessName',
-                    'relationship',
-                    'importantDate',
-                    'occasionType',
-                    'importantDateLabel',
-                    'importantDateYear',
-                    'notesOrMemories',
-                    'phone',
-                    'email',
-                    'socialOrChannels',
-                    'giftIdeasOrTier',
-                    'location',
-                    'missingFields',
-                  ],
-                },
-              },
-            },
-            required: ['reply', 'contacts'],
+      const dataUrl = `data:${mimeType || 'image/jpeg'};base64,${cleanBase64}`;
+      const parsed = await openAiChatJson<{ reply: string; contacts: unknown[] }>({
+        model: OPENAI_VISION_MODEL,
+        system: systemInstruction,
+        userContent: [
+          {
+            type: 'text',
+            text: userHint.trim()
+              ? `Extract all friends, family, or customer/client contacts from this image. User note: ${userHint.trim()}`
+              : 'Extract all friends, family, or customer/client contacts visible in this image.',
           },
-        },
+          { type: 'image_url', image_url: { url: dataUrl } },
+        ],
       });
 
-      const parsed = JSON.parse((response.text ?? '{"reply":"","contacts":[]}').trim());
-      res.json(parsed);
+      res.json({
+        reply: parsed.reply || '',
+        contacts: Array.isArray(parsed.contacts) ? parsed.contacts : [],
+      });
     } catch (err) {
-      const { status, message } = parseGeminiError(err);
+      const { status, message } = parseOpenAiError(err);
       res.status(status).json({ error: message });
     }
   });
@@ -1576,11 +1607,6 @@ Rules:
   // 1. AI Agent: Read, Retrieve, Update, Add table records + Recommend Library Messages
   app.post('/api/ai/agent-parse', async (req, res) => {
     try {
-      if (!clients) {
-        res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
-        return;
-      }
-
       const {
         messages,
         allowedMode = 'both',
@@ -1620,7 +1646,7 @@ Rules:
 - Personal Contacts Table (columns: Name | Relationship | Birthday / Special Dates | Personal Memories & What Makes Them Special | Contact Details)
 - Business Contacts Table (columns: Name / Business Name | Relationship | Birthday / Business Special Dates | Business Notes / Customer Memories | Contact Details)
 - Special Occasions Table (columns: Person / Business | Occasion Type | Occasion Date | Description / Notes | Reminder Status)
-- Special Messages Library (120 templates across 12 categories: Romantic Messages, Love and Affection Messages, Birthday Messages, Wedding and Marriage Messages, Anniversary Messages, Sadness Comfort and Encouragement Messages, Congratulations Messages, Promotion and Career Achievement Messages, New Baby and Childbirth Congratulations, Housewarming Messages, Appreciation and Thank-You Messages, Messages for Special Occasions).
+- Special Messages Library (120 templates across 12 categories).
 
 Today's date is ${todayIso || new Date().toISOString().slice(0, 10)}.
 ${modeInstruction}
@@ -1634,121 +1660,36 @@ Special Messages Library (${librarySummary.length} templates): ${JSON.stringify(
 Decide the user's intent ("actionType"):
 1. "add": User is introducing a NEW person or business to add as a row.
    - Extract all details into "extracted" (convert dates like "December 15" into "12-15").
-   - When the user provides a person's name and birthday (or partial info), explicitly ask in "reply" for the remaining table columns needed to complete the row (such as Relationship, Personal Memories / Business Notes, Phone, Email, and Social Media / Channels) BEFORE saving.
+   - When the user provides partial info, explicitly ask in "reply" for missing details BEFORE saving.
    - Set readyToSave to true as soon as name, category, relationship, and valid MM-DD importantDate are known; otherwise false.
-2. "update": User wants to update or add details to an EXISTING person/business row in Personal or Business Contacts Table.
-   - Set "targetContactId" to the matching row's "id", "category" to its table ("personal" or "business"), and populate "extracted" with the COMPLETE merged fields (keeping existing fields intact and applying the user's requested edits/additions!).
-   - Set readyToSave to true.
-3. "retrieve": User is asking a question to read, look up, search, or list records from their tables (e.g., "Who has a birthday in December?", "What is John's phone number?", "List my business clients").
-   - Answer accurately in "reply" strictly from the provided table rows, and list matching rows in "matchedRecords".
-4. "recommend_message": User asks to recommend, draft, or personalize a message from the Special Messages library for a contact or occasion.
-   - Pick the best matching templateId from librarySummary, adapt/personalize it using the recipient's saved name, relationship, and memories/business notes (using heartfelt/sweet/romantic tone for Personal and warm/professional/customer-oriented tone for Business), and populate "recommendedMessage".
+2. "update": User wants to update or add details to an EXISTING person/business row.
+   - Set "targetContactId" to the matching row's "id", "category" to "personal" or "business", and populate "extracted" with the COMPLETE merged fields. Set readyToSave to true.
+3. "retrieve": User is asking to read, look up, search, or list records from their tables.
+   - Answer accurately in "reply" strictly from the provided rows, and list matching rows in "matchedRecords".
+4. "recommend_message": User asks to recommend, draft, or personalize a message from the Special Messages library.
+   - Pick the best matching templateId from librarySummary, adapt it using the recipient's saved details, and populate "recommendedMessage".
 5. "chat": General guidance if none of the above apply.
 
-Return valid JSON matching the schema.`;
+Return JSON with required fields:
+{
+  "reply": string,
+  "actionType": "add"|"update"|"retrieve"|"recommend_message"|"chat",
+  "targetContactId"?: string,
+  "category": "personal"|"business",
+  "readyToSave": boolean,
+  "missingFields": string[],
+  "extracted": { "name": string, "businessName": string, "relationship": string, "importantDate": string, "occasionType": string, "importantDateLabel": string, "importantDateYear": string, "notesOrMemories": string, "phone": string, "email": string, "socialOrChannels": string, "giftIdeasOrTier": string, "location": string },
+  "matchedRecords"?: Array<{ "id": string, "category": string, "name": string, "relationship": string, "importantDate": string, "summary": string }>,
+  "recommendedMessage"?: { "templateId": string, "templateTitle": string, "category": string, "personalizedSubject": string, "personalizedBody": string, "recipientName": string, "recipientCategory": string, "recipientId": string }
+}`;
 
-      const response = await clients.ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Conversation:\n\n${conversationText}`,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: { type: Type.STRING },
-              actionType: {
-                type: Type.STRING,
-                description: 'One of: add, update, retrieve, recommend_message, chat',
-              },
-              targetContactId: { type: Type.STRING },
-              category: { type: Type.STRING, description: 'personal or business' },
-              readyToSave: { type: Type.BOOLEAN },
-              missingFields: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              extracted: {
-                type: Type.OBJECT,
-                properties: {
-                  name: { type: Type.STRING },
-                  businessName: { type: Type.STRING },
-                  relationship: { type: Type.STRING },
-                  importantDate: { type: Type.STRING },
-                  occasionType: { type: Type.STRING },
-                  importantDateLabel: { type: Type.STRING },
-                  importantDateYear: { type: Type.STRING },
-                  notesOrMemories: { type: Type.STRING },
-                  phone: { type: Type.STRING },
-                  email: { type: Type.STRING },
-                  socialOrChannels: { type: Type.STRING },
-                  giftIdeasOrTier: { type: Type.STRING },
-                  location: { type: Type.STRING },
-                },
-                required: [
-                  'name',
-                  'businessName',
-                  'relationship',
-                  'importantDate',
-                  'occasionType',
-                  'importantDateLabel',
-                  'importantDateYear',
-                  'notesOrMemories',
-                  'phone',
-                  'email',
-                  'socialOrChannels',
-                  'giftIdeasOrTier',
-                  'location',
-                ],
-              },
-              matchedRecords: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    category: { type: Type.STRING },
-                    name: { type: Type.STRING },
-                    relationship: { type: Type.STRING },
-                    importantDate: { type: Type.STRING },
-                    summary: { type: Type.STRING },
-                  },
-                  required: ['id', 'category', 'name', 'relationship', 'importantDate', 'summary'],
-                },
-              },
-              recommendedMessage: {
-                type: Type.OBJECT,
-                properties: {
-                  templateId: { type: Type.STRING },
-                  templateTitle: { type: Type.STRING },
-                  category: { type: Type.STRING },
-                  personalizedSubject: { type: Type.STRING },
-                  personalizedBody: { type: Type.STRING },
-                  recipientName: { type: Type.STRING },
-                  recipientCategory: { type: Type.STRING },
-                  recipientId: { type: Type.STRING },
-                },
-                required: [
-                  'templateId',
-                  'templateTitle',
-                  'category',
-                  'personalizedSubject',
-                  'personalizedBody',
-                  'recipientName',
-                  'recipientCategory',
-                  'recipientId',
-                ],
-              },
-            },
-            required: ['reply', 'actionType', 'category', 'readyToSave', 'missingFields', 'extracted'],
-          },
-        },
+      const parsed = await openAiChatJson<Record<string, unknown>>({
+        system: systemInstruction,
+        userContent: `Conversation:\n\n${conversationText}`,
       });
-
-      const parsed = JSON.parse((response.text ?? '{}').trim());
       res.json(parsed);
     } catch (err) {
-      const { status, message } = parseGeminiError(err);
+      const { status, message } = parseOpenAiError(err);
       res.status(status).json({ error: message });
     }
   });
@@ -1756,10 +1697,6 @@ Return valid JSON matching the schema.`;
   // 1b. Special Messages Library: Personalize, Rewrite, Shorten, Expand, Change Tone, or Generate New
   app.post('/api/ai/personalize-library-message', async (req, res) => {
     try {
-      if (!clients) {
-        res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
-        return;
-      }
       const {
         templateTitle,
         templateCategory,
@@ -1793,7 +1730,7 @@ ${
     ? 'Recipient context is BUSINESS: maintain a professional, warm, respectful, and customer-oriented tone.'
     : 'Recipient context is PERSONAL: write in a sweet, warm, emotional, friendly, thoughtful (or romantic if partner/spouse) tone.'
 }
-Perform the requested operation ("${operation}") cleanly and return JSON with subject, body, and toneUsed.`;
+Perform the requested operation ("${operation}") cleanly and return JSON: { "subject": string, "body": string, "toneUsed": string }.`;
 
       const prompt = `Category: ${templateCategory}
 Operation: ${operation}
@@ -1807,27 +1744,13 @@ ${
 }
 ${customInstruction ? `Extra Guidance: ${customInstruction}` : ''}`;
 
-      const response = await clients.ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              subject: { type: Type.STRING },
-              body: { type: Type.STRING },
-              toneUsed: { type: Type.STRING },
-            },
-            required: ['subject', 'body', 'toneUsed'],
-          },
-        },
+      const parsed = await openAiChatJson<{ subject: string; body: string; toneUsed: string }>({
+        system: systemInstruction,
+        userContent: prompt,
       });
-
-      res.json(JSON.parse((response.text ?? '{}').trim()));
+      res.json(parsed);
     } catch (err) {
-      const { status, message } = parseGeminiError(err);
+      const { status, message } = parseOpenAiError(err);
       res.status(status).json({ error: message });
     }
   });
@@ -1835,10 +1758,6 @@ ${customInstruction ? `Extra Guidance: ${customInstruction}` : ''}`;
   // 1c. Special Messages Library: AI Recommend Best Templates for a Recipient/Occasion
   app.post('/api/ai/recommend-library-messages', async (req, res) => {
     try {
-      if (!clients) {
-        res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
-        return;
-      }
       const { recipient, occasionType, occasionNotes, libraryIndex } = req.body as {
         recipient: {
           category: 'personal' | 'business';
@@ -1852,55 +1771,28 @@ ${customInstruction ? `Extra Guidance: ${customInstruction}` : ''}`;
         libraryIndex: { id: string; title: string; category: string; audience: string; tone: string; content: string }[];
       };
 
-      const response = await clients.ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Select the 3 best message templates from libraryIndex for this recipient and occasion, and personalize each one with their name, relationship, and saved memories/notes.
+      const parsed = await openAiChatJson<{ recommendations?: unknown[] }>({
+        system: `${
+          recipient.category === 'business'
+            ? 'Strictly choose business-appropriate, professional, warm, customer-oriented messages.'
+            : 'Strictly choose personal, emotional, sweet, friendly, comforting, or romantic (where appropriate) messages.'
+        } Return JSON: { "recommendations": Array<{ "templateId": string, "reason": string, "personalizedSubject": string, "personalizedBody": string }> }.`,
+        userContent: `Select the 3 best message templates from libraryIndex for this recipient and occasion, and personalize each one with their name, relationship, and saved memories/notes.
 Recipient: ${JSON.stringify(recipient)}
 Occasion Type: ${occasionType}
 Occasion Notes: ${occasionNotes || ''}
 Library Index: ${JSON.stringify(libraryIndex)}`,
-        config: {
-          systemInstruction:
-            recipient.category === 'business'
-              ? 'Strictly choose business-appropriate, professional, warm, customer-oriented messages.'
-              : 'Strictly choose personal, emotional, sweet, friendly, comforting, or romantic (where appropriate) messages.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              recommendations: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    templateId: { type: Type.STRING },
-                    reason: { type: Type.STRING },
-                    personalizedSubject: { type: Type.STRING },
-                    personalizedBody: { type: Type.STRING },
-                  },
-                  required: ['templateId', 'reason', 'personalizedSubject', 'personalizedBody'],
-                },
-              },
-            },
-            required: ['recommendations'],
-          },
-        },
       });
-
-      res.json(JSON.parse((response.text ?? '{"recommendations":[]}').trim()));
+      res.json({ recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [] });
     } catch (err) {
-      const { status, message } = parseGeminiError(err);
+      const { status, message } = parseOpenAiError(err);
       res.status(status).json({ error: message });
     }
   });
 
-  // 2. Voice Note Audio Transcription via Gemini
+  // 2. Voice Note Audio Transcription via OpenAI Whisper
   app.post('/api/ai/transcribe', async (req, res) => {
     try {
-      if (!clients) {
-        res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
-        return;
-      }
       const { audioBase64, mimeType } = req.body as {
         audioBase64?: string;
         mimeType?: string;
@@ -1909,27 +1801,10 @@ Library Index: ${JSON.stringify(libraryIndex)}`,
         res.status(400).json({ error: 'Audio data and MIME type are required.' });
         return;
       }
-
-      const response = await clients.ai.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: audioBase64,
-              },
-            },
-            {
-              text: 'Transcribe this voice note accurately into clean, natural text with proper punctuation.',
-            },
-          ],
-        },
-      });
-
-      res.json({ transcript: (response.text ?? '').trim() });
+      const transcript = await openAiTranscribe(audioBase64, mimeType);
+      res.json({ transcript });
     } catch (err) {
-      const { status, message } = parseGeminiError(err);
+      const { status, message } = parseOpenAiError(err);
       res.status(status).json({ error: message });
     }
   });
@@ -1937,10 +1812,6 @@ Library Index: ${JSON.stringify(libraryIndex)}`,
   // 3. Personalized AI Message Generation (distinct Personal vs Business tones)
   app.post('/api/ai/generate-message', async (req, res) => {
     try {
-      if (!clients) {
-        res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
-        return;
-      }
       const { category, contact, occasion, channel, tonePreference, customGuidance } = req.body as {
         category: 'personal' | 'business';
         contact: Record<string, string>;
@@ -1962,12 +1833,14 @@ Tone requirements:
 - Sweet, emotional, friendly, thoughtful, and heartfelt.
 - If the relationship indicates a romantic partner (spouse, wife, husband, partner, girlfriend, boyfriend, fiancé), make it genuinely affectionate and romantic where appropriate.
 - Naturally weave in specific personal memories or details from their profile so it feels deeply personal, never generic or corporate.
-- Match the message length to the channel (${channel === 'sms' ? 'concise 2-4 sentences' : 'warm 1-2 short paragraphs'}).`
+- Match the message length to the channel (${channel === 'sms' ? 'concise 2-4 sentences' : 'warm 1-2 short paragraphs'}).
+Return JSON: { "subject": string, "body": string, "toneUsed": string }.`
         : `You are writing a business relationship message for a valued customer, client, or partner.
 Tone requirements:
 - Professional, warm, respectful, appreciative, and customer-oriented.
 - Mention their name, company (if known), and subtly honor any business preferences or milestones without sounding robotic or overly intimate.
-- Match the message length to the channel (${channel === 'sms' ? 'crisp 2-3 polite sentences' : 'polished short email or note'}).`;
+- Match the message length to the channel (${channel === 'sms' ? 'crisp 2-3 polite sentences' : 'polished short email or note'}).
+Return JSON: { "subject": string, "body": string, "toneUsed": string }.`;
 
       const prompt = `Draft a ${channel} message for this ${category} occasion:
 Contact Name: ${contact.name}
@@ -1979,37 +1852,13 @@ ${contact.giftIdeas ? `Gift/Thoughtful Note: ${contact.giftIdeas}` : ''}
 ${tonePreference ? `Requested Tone Adjustment: ${tonePreference}` : ''}
 ${customGuidance ? `User Guidance: ${customGuidance}` : ''}`;
 
-      const response = await clients.ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              subject: {
-                type: Type.STRING,
-                description: 'Warm email subject line or short preview header for SMS/WhatsApp.',
-              },
-              body: {
-                type: Type.STRING,
-                description: 'The complete personalized message body ready to review or send.',
-              },
-              toneUsed: {
-                type: Type.STRING,
-                description: '2-3 word label describing the tone used, e.g. Warm & Affectionate or Polished & Appreciative.',
-              },
-            },
-            required: ['subject', 'body', 'toneUsed'],
-          },
-        },
+      const parsed = await openAiChatJson<{ subject: string; body: string; toneUsed: string }>({
+        system: systemInstruction,
+        userContent: prompt,
       });
-
-      const parsed = JSON.parse((response.text ?? '{}').trim());
       res.json(parsed);
     } catch (err) {
-      const { status, message } = parseGeminiError(err);
+      const { status, message } = parseOpenAiError(err);
       res.status(status).json({ error: message });
     }
   });
@@ -2071,50 +1920,20 @@ ${customGuidance ? `User Guidance: ${customGuidance}` : ''}`;
         script = parts.join(' ');
       }
 
-      if (!clients) {
+      if (!getOpenAiKey()) {
         res.json({ script, audioBase64: null, mimeType: null });
         return;
       }
 
       try {
-        const validVoices = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
-        const chosenVoice = validVoices.includes(voiceName) ? voiceName : 'Kore';
-
-        const ttsResponse = await clients.ttsAi.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: script,
-                  speechMetadata: {
-                    style: 'Warm, articulate, friendly personal and executive assistant',
-                  },
-                } as unknown as { text: string },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: chosenVoice },
-              },
-            },
-          },
-        });
-
-        const base64Audio =
-          ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data ?? null;
-
+        const base64Audio = await openAiTts(script, voiceName);
         res.json({
           script,
           audioBase64: base64Audio,
-          mimeType: base64Audio ? 'audio/wav' : null,
+          mimeType: base64Audio ? 'audio/mpeg' : null,
         });
       } catch (ttsErr) {
-        const parsed = parseGeminiError(ttsErr);
+        const parsed = parseOpenAiError(ttsErr);
         res.json({
           script,
           audioBase64: null,
@@ -2123,7 +1942,7 @@ ${customGuidance ? `User Guidance: ${customGuidance}` : ''}`;
         });
       }
     } catch (err) {
-      const { status, message } = parseGeminiError(err);
+      const { status, message } = parseOpenAiError(err);
       res.status(status).json({ error: message });
     }
   });
@@ -2131,10 +1950,6 @@ ${customGuidance ? `User Guidance: ${customGuidance}` : ''}`;
   // 5. Relationship Insights & Follow-up Suggestions
   app.post('/api/ai/relationship-insights', async (req, res) => {
     try {
-      if (!clients) {
-        res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
-        return;
-      }
       const { personalContacts, businessContacts, upcomingOccasions } = req.body as {
         personalContacts: { name: string; relationship: string; memories: string }[];
         businessContacts: { name: string; businessName: string; relationship: string; businessNotes: string }[];
@@ -2147,42 +1962,17 @@ ${customGuidance ? `User Guidance: ${customGuidance}` : ''}`;
         return;
       }
 
-      const response = await clients.ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Generate up to 3 concrete, actionable relationship follow-up suggestions strictly based on these real contacts and occasions. Never invent people who are not listed.
+      const parsed = await openAiChatJson<{ insights?: unknown[] }>({
+        system:
+          'You are a thoughtful relationship strategist. Provide concise, practical follow-up ideas separated by personal vs business context. Return JSON: { "insights": Array<{ "category": "personal"|"business", "contactName": string, "title": string, "suggestion": string }> }.',
+        userContent: `Generate up to 3 concrete, actionable relationship follow-up suggestions strictly based on these real contacts and occasions. Never invent people who are not listed.
 Personal contacts: ${JSON.stringify((personalContacts || []).slice(0, 12))}
 Business contacts: ${JSON.stringify((businessContacts || []).slice(0, 12))}
 Upcoming occasions: ${JSON.stringify((upcomingOccasions || []).slice(0, 12))}`,
-        config: {
-          systemInstruction:
-            'You are a thoughtful relationship strategist. Provide concise, practical follow-up ideas separated by personal vs business context.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              insights: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    category: { type: Type.STRING, description: 'personal or business' },
-                    contactName: { type: Type.STRING },
-                    title: { type: Type.STRING },
-                    suggestion: { type: Type.STRING },
-                  },
-                  required: ['category', 'contactName', 'title', 'suggestion'],
-                },
-              },
-            },
-            required: ['insights'],
-          },
-        },
       });
-
-      const parsed = JSON.parse((response.text ?? '{"insights":[]}').trim());
-      res.json(parsed);
+      res.json({ insights: Array.isArray(parsed.insights) ? parsed.insights : [] });
     } catch (err) {
-      const { status, message } = parseGeminiError(err);
+      const { status, message } = parseOpenAiError(err);
       res.status(status).json({ error: message });
     }
   });

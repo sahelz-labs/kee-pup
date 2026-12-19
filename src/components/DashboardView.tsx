@@ -252,15 +252,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* Hero Greeting + Voice Assistant Card */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 text-[11px] font-semibold">
+      <section className="aurora-hero relative overflow-hidden rounded-2xl border border-teal-200/80 dark:border-teal-500/25 p-5 sm:p-7 shadow-sm">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -top-12 w-56 h-56 rounded-full bg-teal-400/15 dark:bg-teal-400/10 blur-2xl"
+        />
+        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-2.5 max-w-2xl">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-100/80 dark:bg-teal-500/15 border border-teal-300/60 dark:border-teal-400/25 text-teal-800 dark:text-teal-300 text-[11px] font-semibold">
               <Volume2 className="w-3.5 h-3.5" />
               <span>Voice Briefing · {profile.voiceName}</span>
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-              Good {partOfDay}, {profile.displayName.split(' ')[0]}
+              Good {partOfDay},{' '}
+              <span className="text-teal-700 dark:text-teal-400">
+                {profile.displayName.split(' ')[0]}
+              </span>
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               {loadingBriefing
@@ -281,7 +288,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               type="button"
               disabled={loadingBriefing}
               onClick={togglePlayBriefing}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-xl transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-teal-700 dark:bg-teal-500 hover:bg-teal-800 dark:hover:bg-teal-400 text-white dark:text-slate-950 text-xs font-semibold rounded-xl shadow-[0_0_24px_-6px_rgba(20,184,166,0.6)] transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
               <span>{isPlaying ? 'Pause' : 'Play Briefing'}</span>
@@ -292,7 +299,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               disabled={loadingBriefing}
               onClick={() => loadVoiceBriefing(true)}
               aria-label="Refresh voice briefing"
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-teal-500/20 text-slate-700 dark:text-slate-200 text-xs font-medium rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
@@ -300,7 +307,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('agent')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-900 dark:bg-teal-950/80 dark:border dark:border-teal-800 text-white dark:text-teal-200 text-xs font-semibold rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-900 dark:bg-teal-950/80 border border-transparent dark:border-teal-500/30 text-white dark:text-teal-200 text-xs font-semibold rounded-xl hover:bg-slate-800 dark:hover:bg-teal-900/70 transition-colors whitespace-nowrap cursor-pointer"
             >
               <Mic className="w-3.5 h-3.5" />
               <span>AI &amp; Scan</span>

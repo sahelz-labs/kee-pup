@@ -1,14 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  Bell,
   BookOpen,
   CalendarDays,
+  Home,
   LayoutDashboard,
+  LogOut,
+  Menu,
   MessageSquareText,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Settings,
   Sun,
   Users,
+  X,
 } from 'lucide-react';
 import { useDynamicTheme } from './hooks/useTheme';
 import {
@@ -135,7 +143,27 @@ function KeePupShell() {
 
   const [hasAutoPlayedBriefing, setHasAutoPlayedBriefing] = useState(false);
   const [markImgFailed, setMarkImgFailed] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('keepup_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const { isDark, toggleTheme } = useDynamicTheme();
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('keepup_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
 
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -666,44 +694,73 @@ function KeePupShell() {
     NAV_ITEMS.find((i) => i.id === activeSection)?.label || 'Dashboard';
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex transition-colors duration-300">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shrink-0">
-        <div className="h-16 px-6 flex items-center gap-3 border-b border-slate-200 dark:border-slate-800">
-          {!markImgFailed ? (
-            <img
-              src={COMPANION_MARK_SRC}
-              alt="Kee Pup"
-              referrerPolicy="no-referrer"
-              onError={() => setMarkImgFailed(true)}
-              className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-slate-700"
-            />
-          ) : (
-            <div className="w-8 h-8 rounded-xl bg-teal-700 text-white flex items-center justify-center font-display font-bold text-xs">
-              KP
+    <div className="aurora-shell min-h-screen bg-slate-50 dark:bg-[#040d11] text-slate-900 dark:text-slate-100 flex transition-colors duration-300">
+      {/* Desktop Collapsible Sidebar (ChatGPT / Supabase / Vercel style) */}
+      <aside
+        className={`hidden md:flex md:flex-col sticky top-0 h-screen bg-white/85 dark:bg-[#07151a]/85 backdrop-blur-xl border-r border-slate-200/80 dark:border-teal-500/15 shrink-0 transition-all duration-300 ease-out ${
+          sidebarCollapsed ? 'md:w-[74px]' : 'md:w-64'
+        }`}
+      >
+        <div
+          className={`h-16 flex items-center border-b border-slate-200/80 dark:border-teal-500/15 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+          }`}
+        >
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              {!markImgFailed ? (
+                <img
+                  src={COMPANION_MARK_SRC}
+                  alt="Kee Pup"
+                  referrerPolicy="no-referrer"
+                  onError={() => setMarkImgFailed(true)}
+                  className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-teal-500/25 shrink-0"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-xl bg-teal-700 text-white flex items-center justify-center font-display font-bold text-xs shrink-0">
+                  KP
+                </div>
+              )}
+              <span className="font-display text-lg font-bold tracking-tight truncate">
+                Kee Pup
+              </span>
             </div>
           )}
-          <span className="font-display text-lg font-bold tracking-tight">
-            Kee Pup
-          </span>
+
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-teal-300 hover:bg-slate-100 dark:hover:bg-teal-500/10 transition-colors cursor-pointer"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
         </div>
 
-        <nav className="flex-1 p-3.5 space-y-1">
+        <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const active = activeSection === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
+                title={sidebarCollapsed ? item.label : undefined}
                 onClick={() => setActiveSection(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`w-full flex items-center rounded-xl text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
+                  sidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3.5 py-2.5'
+                } ${
                   active
-                    ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-gradient-to-r from-teal-500/20 via-teal-500/10 to-transparent border border-teal-500/30 text-teal-800 dark:text-teal-200 font-semibold shadow-[0_0_20px_-8px_rgba(20,184,166,0.5)]'
+                    : 'border border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-teal-500/10 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                {item.icon}
-                <span>{item.label}</span>
+                <span className={active ? 'text-teal-700 dark:text-teal-300' : ''}>{item.icon}</span>
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
@@ -712,34 +769,42 @@ function KeePupShell() {
         <button
           type="button"
           onClick={() => setActiveSection('settings')}
-          className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+          title={sidebarCollapsed ? `${profile.displayName} (Settings)` : undefined}
+          className={`p-3 border-t border-slate-200/80 dark:border-teal-500/15 flex items-center hover:bg-slate-100/70 dark:hover:bg-teal-500/10 transition-colors cursor-pointer ${
+            sidebarCollapsed ? 'justify-center' : 'gap-3 text-left'
+          }`}
         >
-          {profile.photoURL ? (
-            <img
-              src={profile.photoURL}
-              alt={profile.displayName}
-              referrerPolicy="no-referrer"
-              className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-            />
-          ) : (
-            <div className="w-9 h-9 rounded-full bg-teal-700 text-white flex items-center justify-center text-xs font-bold shrink-0">
-              {profile.displayName.slice(0, 1).toUpperCase()}
+          <div className="relative shrink-0">
+            {profile.photoURL ? (
+              <img
+                src={profile.photoURL}
+                alt={profile.displayName}
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-teal-500/30"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-teal-700 text-white flex items-center justify-center text-xs font-bold">
+                {profile.displayName.slice(0, 1).toUpperCase()}
+              </div>
+            )}
+            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-[#07151a]" />
+          </div>
+          {!sidebarCollapsed && (
+            <div className="min-w-0">
+              <p className="text-xs font-semibold truncate">{profile.displayName}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize truncate">
+                {profile.categoryMode === 'both'
+                  ? 'Personal & Business'
+                  : `${profile.categoryMode} Mode`}
+              </p>
             </div>
           )}
-          <div className="min-w-0">
-            <p className="text-xs font-semibold truncate">{profile.displayName}</p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize truncate">
-              {profile.categoryMode === 'both'
-                ? 'Personal & Business'
-                : `${profile.categoryMode} Mode`}
-            </p>
-          </div>
         </button>
       </aside>
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-14 sm:h-16 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-14 sm:h-16 bg-slate-50/80 dark:bg-[#040d11]/80 backdrop-blur-xl border-b border-slate-200/80 dark:border-teal-500/15 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="md:hidden">
               {!markImgFailed ? (
@@ -748,7 +813,7 @@ function KeePupShell() {
                   alt="Kee Pup"
                   referrerPolicy="no-referrer"
                   onError={() => setMarkImgFailed(true)}
-                  className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-slate-700"
+                  className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-teal-500/25"
                 />
               ) : (
                 <div className="w-8 h-8 rounded-xl bg-teal-700 text-white flex items-center justify-center font-display font-bold text-xs">
@@ -770,9 +835,18 @@ function KeePupShell() {
 
             <button
               type="button"
+              onClick={() => setActiveSection('occasions')}
+              aria-label="Upcoming reminders"
+              className="md:hidden p-2 rounded-xl border border-slate-200 dark:border-teal-500/20 bg-white dark:bg-[#09181d] text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={toggleTheme}
               aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-teal-600/50 transition-colors cursor-pointer"
+              className="p-2 rounded-xl border border-slate-200 dark:border-teal-500/20 bg-white dark:bg-[#09181d] text-slate-600 dark:text-slate-300 hover:border-teal-500/50 transition-colors cursor-pointer"
             >
               {isDark ? (
                 <Sun className="w-4 h-4 text-amber-400" />
@@ -790,20 +864,20 @@ function KeePupShell() {
                 setAddModalOpen(true);
               }}
               aria-label="Add contact"
-              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 dark:bg-teal-500 hover:bg-teal-800 dark:hover:bg-teal-400 text-white dark:text-slate-950 text-xs font-semibold rounded-xl shadow-[0_0_20px_-6px_rgba(20,184,166,0.55)] transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
             >
               <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Add Contact</span>
+              <span>Add Contact</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveSection('settings')}
               aria-label="Open Settings"
-              className={`md:hidden rounded-full p-0.5 border-2 transition-colors cursor-pointer ${
+              className={`md:hidden relative rounded-full p-0.5 border-2 transition-colors cursor-pointer ${
                 activeSection === 'settings'
-                  ? 'border-teal-600'
-                  : 'border-transparent'
+                  ? 'border-teal-500'
+                  : 'border-slate-200 dark:border-teal-500/30'
               }`}
             >
               {profile.photoURL ? (
@@ -818,11 +892,12 @@ function KeePupShell() {
                   {profile.displayName.slice(0, 1).toUpperCase()}
                 </div>
               )}
+              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-50 dark:ring-[#040d11]" />
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-6xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-28 md:pb-8 max-w-6xl w-full mx-auto">
           {activeSection === 'dashboard' && (
             <DashboardView
               profile={profile}
@@ -990,40 +1065,186 @@ function KeePupShell() {
 
       <OfflineIndicator />
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Mobile Bottom Dock (Home · Contacts · Center + Orb · Calendar · More) */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-2 py-1.5 flex items-center justify-around"
+        className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 dark:bg-[#07151a]/95 backdrop-blur-xl border-t border-slate-200/90 dark:border-teal-500/20 px-3 pt-1.5 pb-2 flex items-end justify-around"
       >
-        {NAV_ITEMS.slice(0, 5).map((item) => {
-          const active = activeSection === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveSection(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 rounded-xl text-[10px] font-semibold transition-all cursor-pointer active:scale-95 ${
-                active
-                  ? 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/70'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {item.icon}
-              <span className="truncate max-w-[60px]">
-                {item.id === 'contacts'
-                  ? 'People'
-                  : item.id === 'occasions'
-                    ? 'Dates'
-                    : item.id === 'messages'
-                      ? 'Library'
-                      : item.id === 'agent'
-                        ? 'AI'
-                        : 'Home'}
-              </span>
-            </button>
-          );
-        })}
+        <button
+          type="button"
+          onClick={() => setActiveSection('dashboard')}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+            activeSection === 'dashboard'
+              ? 'text-teal-700 dark:text-teal-300'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Home className="w-5 h-5" />
+          <span>Home</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSection('contacts')}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+            activeSection === 'contacts'
+              ? 'text-teal-700 dark:text-teal-300'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Users className="w-5 h-5" />
+          <span>Contacts</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setAddModalCategory(
+              profile.categoryMode === 'business' ? 'business' : 'personal',
+            );
+            setAddModalOpen(true);
+          }}
+          aria-label="Quick add contact"
+          className="-mt-5 w-12 h-12 rounded-full bg-teal-600 dark:bg-teal-400 text-white dark:text-slate-950 flex items-center justify-center shadow-[0_0_24px_rgba(20,184,166,0.65)] ring-4 ring-slate-50 dark:ring-[#040d11] active:scale-95 transition-transform cursor-pointer"
+        >
+          <Plus className="w-6 h-6 stroke-[2.5]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSection('occasions')}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+            activeSection === 'occasions'
+              ? 'text-teal-700 dark:text-teal-300'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <CalendarDays className="w-5 h-5" />
+          <span>Calendar</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMoreSheetOpen(true)}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+            activeSection === 'agent' ||
+            activeSection === 'messages' ||
+            activeSection === 'settings'
+              ? 'text-teal-700 dark:text-teal-300'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Menu className="w-5 h-5" />
+          <span>More</span>
+        </button>
       </nav>
+
+      {/* Mobile "More" Slide-Up Sheet */}
+      <AnimatePresence>
+        {moreSheetOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setMoreSheetOpen(false)}
+            className="fixed inset-0 z-50 md:hidden bg-slate-950/60 backdrop-blur-xs flex items-end"
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full rounded-t-3xl bg-white dark:bg-[#08161b] border-t border-slate-200 dark:border-teal-500/20 p-5 pb-8 space-y-3"
+            >
+              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mb-2" />
+              <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-teal-500/15">
+                <span className="font-display font-bold text-base">More Tools</span>
+                <button
+                  type="button"
+                  onClick={() => setMoreSheetOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection('agent');
+                  setMoreSheetOpen(false);
+                }}
+                className="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0b1f25] border border-slate-200/80 dark:border-teal-500/15 text-left"
+              >
+                <MessageSquareText className="w-5 h-5 text-teal-700 dark:text-teal-400" />
+                <div>
+                  <p className="text-sm font-semibold">AI Agent &amp; Camera Scan</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Chat, voice notes, or scan a contact list photo
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection('messages');
+                  setMoreSheetOpen(false);
+                }}
+                className="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0b1f25] border border-slate-200/80 dark:border-teal-500/15 text-left"
+              >
+                <BookOpen className="w-5 h-5 text-teal-700 dark:text-teal-400" />
+                <div>
+                  <p className="text-sm font-semibold">Special Messages &amp; Triggers</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    120 templates &amp; scheduled auto-send rules
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection('settings');
+                  setMoreSheetOpen(false);
+                }}
+                className="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0b1f25] border border-slate-200/80 dark:border-teal-500/15 text-left"
+              >
+                <Settings className="w-5 h-5 text-teal-700 dark:text-teal-400" />
+                <div>
+                  <p className="text-sm font-semibold">Settings &amp; Subscription</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Voice, channels, push notifications &amp; billing
+                  </p>
+                </div>
+              </button>
+
+              <div className="pt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-slate-200 dark:border-teal-500/20 text-xs font-semibold"
+                >
+                  {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+                  <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreSheetOpen(false);
+                    void handleSignOut();
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 text-xs font-semibold"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

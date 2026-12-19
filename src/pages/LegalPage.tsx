@@ -128,11 +128,11 @@ const PrivacyContent: React.FC = () => (
       <p>
         When you trigger an AI action (chat agent, message personalization, voice briefing, voice
         transcription, or contact list scanning), only the relevant prompt, image, or audio is sent
-        to Google’s Gemini API to generate your result.
+        to OpenAI’s API to generate your result.
       </p>
       <p>
         Kee Pup relies on trusted infrastructure providers: Google Firebase (authentication and
-        database), Google Gemini (AI), Flutterwave and Google Play (billing), and, when configured,
+        database), OpenAI (AI), Flutterwave and Google Play (billing), and, when configured,
         Resend (email delivery) and Twilio (SMS delivery).
       </p>
     </Section>
