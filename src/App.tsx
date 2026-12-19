@@ -67,7 +67,7 @@ import type {
   UserSubscription,
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { CategoryOnboarding, SignInScreen } from './components/AuthGate';
+import { CategoryOnboarding, SignInScreen, type OnboardingResult } from './components/AuthGate';
 import { DashboardView } from './components/DashboardView';
 import { ContactsView } from './components/ContactsView';
 import { AIAgentView } from './components/AIAgentView';
@@ -367,12 +367,70 @@ function KeePupShell() {
     setHasAutoPlayedBriefing(false);
   };
 
-  const handleSelectOnboarding = async (mode: Exclude<CategoryMode, 'unset'>) => {
+  const handleCompleteOnboarding = async (result: OnboardingResult) => {
     if (!user || !profile) return;
     setSavingOnboarding(true);
     try {
-      await updateUserProfile(user.uid, { categoryMode: mode });
-      setProfile({ ...profile, categoryMode: mode });
+      await updateUserProfile(user.uid, {
+        categoryMode: result.categoryMode,
+        reminderDaysBefore: result.reminderDaysBefore,
+        voiceBriefingEnabled: result.voiceBriefingEnabled,
+        voiceName: result.voiceName,
+        defaultPersonalChannel: result.defaultPersonalChannel,
+        defaultBusinessChannel: result.defaultBusinessChannel,
+      });
+
+      if (result.firstContact) {
+        const fc = result.firstContact;
+        if (fc.category === 'personal') {
+          await createPersonalContactWithOccasion(user.uid, {
+            name: fc.name,
+            relationship: fc.relationship,
+            importantDate: fc.importantDate,
+            importantDateLabel: fc.occasionType,
+            importantDateYear: '',
+            occasionType: fc.occasionType,
+            memories: '',
+            phone: '',
+            email: '',
+            socialMedia: '',
+            giftIdeas: '',
+            location: '',
+            reminderDaysBefore: result.reminderDaysBefore,
+            preferredChannel: result.defaultPersonalChannel,
+            autoSend: profile.autoSendEnabled,
+          });
+        } else {
+          await createBusinessContactWithOccasion(user.uid, {
+            name: fc.name,
+            businessName: fc.businessName,
+            relationship: fc.relationship,
+            importantDate: fc.importantDate,
+            importantDateLabel: fc.occasionType,
+            importantDateYear: '',
+            occasionType: fc.occasionType,
+            businessNotes: '',
+            phone: '',
+            email: '',
+            channels: '',
+            accountTier: 'Active',
+            reminderDaysBefore: result.reminderDaysBefore,
+            preferredChannel: result.defaultBusinessChannel,
+            autoSend: profile.autoSendEnabled,
+          });
+        }
+        await refreshWorkspace(user.uid);
+      }
+
+      setProfile({
+        ...profile,
+        categoryMode: result.categoryMode,
+        reminderDaysBefore: result.reminderDaysBefore,
+        voiceBriefingEnabled: result.voiceBriefingEnabled,
+        voiceName: result.voiceName,
+        defaultPersonalChannel: result.defaultPersonalChannel,
+        defaultBusinessChannel: result.defaultBusinessChannel,
+      });
     } finally {
       setSavingOnboarding(false);
     }
@@ -403,7 +461,7 @@ function KeePupShell() {
     return (
       <CategoryOnboarding
         userName={user.displayName || 'there'}
-        onSelectCategory={handleSelectOnboarding}
+        onCompleteOnboarding={handleCompleteOnboarding}
         saving={savingOnboarding}
       />
     );
@@ -696,7 +754,7 @@ function KeePupShell() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -731,7 +789,7 @@ function KeePupShell() {
           </div>
         </header>
 
-        <main className="flex-1 p-6 lg:p-8 max-w-6xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-6xl w-full mx-auto">
           {activeSection === 'dashboard' && (
             <DashboardView
               profile={profile}
@@ -898,6 +956,39 @@ function KeePupShell() {
       />
 
       <OfflineIndicator />
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around"
+      >
+        {NAV_ITEMS.slice(0, 5).map((item) => {
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveSection(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 px-2.5 py-1.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer ${
+                active ? 'text-teal-700 bg-teal-50/80' : 'text-slate-500'
+              }`}
+            >
+              {item.icon}
+              <span className="truncate max-w-[60px]">
+                {item.id === 'contacts'
+                  ? 'Contacts'
+                  : item.id === 'occasions'
+                    ? 'Occasions'
+                    : item.id === 'messages'
+                      ? 'Messages'
+                      : item.id === 'agent'
+                        ? 'AI Agent'
+                        : 'Home'}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }
