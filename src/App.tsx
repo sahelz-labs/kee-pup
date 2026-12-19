@@ -3,13 +3,14 @@ import {
   BookOpen,
   CalendarDays,
   LayoutDashboard,
-  Menu,
   MessageSquareText,
+  Moon,
   Plus,
   Settings,
+  Sun,
   Users,
-  X,
 } from 'lucide-react';
+import { useDynamicTheme } from './hooks/useTheme';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -132,9 +133,9 @@ function KeePupShell() {
   const [messagesSubTab, setMessagesSubTab] = useState<'library' | 'triggers'>('library');
   const [focusSubscription, setFocusSubscription] = useState(false);
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [hasAutoPlayedBriefing, setHasAutoPlayedBriefing] = useState(false);
   const [markImgFailed, setMarkImgFailed] = useState(false);
+  const { isDark, toggleTheme } = useDynamicTheme();
 
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -451,10 +452,17 @@ function KeePupShell() {
 
   if (!authReady || loadingWorkspace) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 transition-colors">
         <div className="text-center space-y-2">
-          <p className="font-display text-lg font-semibold text-slate-900">Kee Pup</p>
-          <p className="text-xs text-slate-500">Loading your relationship workspace...</p>
+          <div className="w-10 h-10 rounded-xl bg-teal-700 text-white font-display font-bold text-sm flex items-center justify-center mx-auto animate-pulse">
+            KP
+          </div>
+          <p className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+            Kee Pup
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Loading your relationship workspace...
+          </p>
         </div>
       </div>
     );
@@ -658,29 +666,29 @@ function KeePupShell() {
     NAV_ITEMS.find((i) => i.id === activeSection)?.label || 'Dashboard';
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex transition-colors duration-300">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col bg-white border-r border-slate-200 shrink-0">
-        <div className="h-16 px-6 flex items-center gap-3 border-b border-slate-200">
+      <aside className="hidden md:flex md:w-64 md:flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shrink-0">
+        <div className="h-16 px-6 flex items-center gap-3 border-b border-slate-200 dark:border-slate-800">
           {!markImgFailed ? (
             <img
               src={COMPANION_MARK_SRC}
               alt="Kee Pup"
               referrerPolicy="no-referrer"
               onError={() => setMarkImgFailed(true)}
-              className="w-8 h-8 rounded-lg object-cover border border-slate-200"
+              className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-slate-700"
             />
           ) : (
-            <div className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center font-display font-bold text-xs">
+            <div className="w-8 h-8 rounded-xl bg-teal-700 text-white flex items-center justify-center font-display font-bold text-xs">
               KP
             </div>
           )}
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900">
+          <span className="font-display text-lg font-bold tracking-tight">
             Kee Pup
           </span>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1">
+        <nav className="flex-1 p-3.5 space-y-1">
           {NAV_ITEMS.map((item) => {
             const active = activeSection === item.id;
             return (
@@ -688,10 +696,10 @@ function KeePupShell() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveSection(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-teal-50 text-teal-800'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 {item.icon}
@@ -701,91 +709,78 @@ function KeePupShell() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200">
-          <div className="flex items-center gap-3">
-            {profile.photoURL ? (
-              <img
-                src={profile.photoURL}
-                alt={profile.displayName}
-                referrerPolicy="no-referrer"
-                className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-bold shrink-0">
-                {profile.displayName.slice(0, 1).toUpperCase()}
-              </div>
-            )}
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-900 truncate">{profile.displayName}</p>
-              <p className="text-xs text-slate-500 capitalize truncate">
-                {profile.categoryMode === 'both'
-                  ? 'Personal & Business'
-                  : `${profile.categoryMode} Mode`}
-              </p>
+        <button
+          type="button"
+          onClick={() => setActiveSection('settings')}
+          className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+        >
+          {profile.photoURL ? (
+            <img
+              src={profile.photoURL}
+              alt={profile.displayName}
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+            />
+          ) : (
+            <div className="w-9 h-9 rounded-full bg-teal-700 text-white flex items-center justify-center text-xs font-bold shrink-0">
+              {profile.displayName.slice(0, 1).toUpperCase()}
             </div>
+          )}
+          <div className="min-w-0">
+            <p className="text-xs font-semibold truncate">{profile.displayName}</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize truncate">
+              {profile.categoryMode === 'both'
+                ? 'Personal & Business'
+                : `${profile.categoryMode} Mode`}
+            </p>
           </div>
-        </div>
+        </button>
       </aside>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 md:hidden bg-slate-900/40 flex">
-          <div className="w-64 bg-white h-full border-r border-slate-200 flex flex-col">
-            <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200">
-              <span className="font-display text-lg font-bold text-slate-900">Kee Pup</span>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="p-2 text-slate-500"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <nav className="p-4 space-y-1 flex-1">
-              {NAV_ITEMS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveSection(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium ${
-                    activeSection === item.id
-                      ? 'bg-teal-50 text-teal-800'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </nav>
-          </div>
-        </div>
-      )}
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="md:hidden p-2 text-slate-600 hover:bg-slate-100 rounded-lg"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
-              <span>Kee Pup</span>
-              <span aria-hidden="true">/</span>
-              <span className="font-medium text-slate-900 truncate">{sectionLabel}</span>
+        <header className="sticky top-0 z-30 h-14 sm:h-16 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="md:hidden">
+              {!markImgFailed ? (
+                <img
+                  src={COMPANION_MARK_SRC}
+                  alt="Kee Pup"
+                  referrerPolicy="no-referrer"
+                  onError={() => setMarkImgFailed(true)}
+                  className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-slate-700"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-xl bg-teal-700 text-white flex items-center justify-center font-display font-bold text-xs">
+                  KP
+                </div>
+              )}
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-display text-base sm:text-lg font-bold truncate">
+                {sectionLabel}
+              </h1>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton compact />
+            <div className="hidden sm:block">
+              <PWAInstallButton compact />
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-teal-600/50 transition-colors cursor-pointer"
+            >
+              {isDark ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-teal-700" />
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -794,10 +789,35 @@ function KeePupShell() {
                 );
                 setAddModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Add contact"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
             >
               <Plus className="w-4 h-4" />
-              <span>Quick Add Contact</span>
+              <span className="hidden sm:inline">Add Contact</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('settings')}
+              aria-label="Open Settings"
+              className={`md:hidden rounded-full p-0.5 border-2 transition-colors cursor-pointer ${
+                activeSection === 'settings'
+                  ? 'border-teal-600'
+                  : 'border-transparent'
+              }`}
+            >
+              {profile.photoURL ? (
+                <img
+                  src={profile.photoURL}
+                  alt={profile.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-full object-cover"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-teal-700 text-white flex items-center justify-center text-xs font-bold">
+                  {profile.displayName.slice(0, 1).toUpperCase()}
+                </div>
+              )}
             </button>
           </div>
         </header>
@@ -973,7 +993,7 @@ function KeePupShell() {
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around"
+        className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-2 py-1.5 flex items-center justify-around"
       >
         {NAV_ITEMS.slice(0, 5).map((item) => {
           const active = activeSection === item.id;
@@ -982,20 +1002,22 @@ function KeePupShell() {
               key={item.id}
               type="button"
               onClick={() => setActiveSection(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-2.5 py-1.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer ${
-                active ? 'text-teal-700 bg-teal-50/80' : 'text-slate-500'
+              className={`flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 rounded-xl text-[10px] font-semibold transition-all cursor-pointer active:scale-95 ${
+                active
+                  ? 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/70'
+                  : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               {item.icon}
               <span className="truncate max-w-[60px]">
                 {item.id === 'contacts'
-                  ? 'Contacts'
+                  ? 'People'
                   : item.id === 'occasions'
-                    ? 'Occasions'
+                    ? 'Dates'
                     : item.id === 'messages'
-                      ? 'Messages'
+                      ? 'Library'
                       : item.id === 'agent'
-                        ? 'AI Agent'
+                        ? 'AI'
                         : 'Home'}
               </span>
             </button>

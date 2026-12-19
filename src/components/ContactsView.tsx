@@ -364,7 +364,52 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
             </button>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Native-Style Contact Cards */}
+          <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800">
+            {filteredPersonal.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                {search || relationshipFilter !== 'all'
+                  ? 'No personal contacts match the current filter.'
+                  : 'No personal contacts yet. Tap "+ Add Row" or tell the AI Agent.'}
+              </div>
+            ) : (
+              filteredPersonal.map((c) => (
+                <div
+                  key={c.id}
+                  onClick={() => onSelectContact('personal', c.id)}
+                  className="p-4 flex items-start justify-between gap-3 active:bg-slate-50 dark:active:bg-slate-800/50 cursor-pointer"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 font-display font-bold text-sm flex items-center justify-center shrink-0">
+                      {c.name.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{c.name}</p>
+                      <p className="text-xs text-teal-700 dark:text-teal-400 font-medium">
+                        {c.relationship} · {c.importantDateLabel} ({formatMonthDayFull(c.importantDate)})
+                      </p>
+                      {c.memories && (
+                        <p className="mt-1 text-xs text-slate-500 line-clamp-1">{c.memories}</p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void onDeleteContact('personal', c.id);
+                    }}
+                    aria-label={`Delete ${c.name}`}
+                    className="p-2 text-slate-400 hover:text-red-600 shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-300 text-xs text-slate-700">
@@ -613,7 +658,55 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
             </button>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Native-Style Business Cards */}
+          <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800">
+            {filteredBusiness.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                {search || relationshipFilter !== 'all'
+                  ? 'No business contacts match the current filter.'
+                  : 'No business contacts yet. Tap "+ Add Row" or tell the AI Agent.'}
+              </div>
+            ) : (
+              filteredBusiness.map((c) => (
+                <div
+                  key={c.id}
+                  onClick={() => onSelectContact('business', c.id)}
+                  className="p-4 flex items-start justify-between gap-3 active:bg-slate-50 dark:active:bg-slate-800/50 cursor-pointer"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-display font-bold text-sm flex items-center justify-center shrink-0">
+                      {c.name.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">
+                        {c.name}
+                        {c.businessName ? ` · ${c.businessName}` : ''}
+                      </p>
+                      <p className="text-xs text-teal-700 dark:text-teal-400 font-medium">
+                        {c.relationship} · {c.importantDateLabel} ({formatMonthDayFull(c.importantDate)})
+                      </p>
+                      {c.businessNotes && (
+                        <p className="mt-1 text-xs text-slate-500 line-clamp-1">{c.businessNotes}</p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void onDeleteContact('business', c.id);
+                    }}
+                    aria-label={`Delete ${c.name}`}
+                    className="p-2 text-slate-400 hover:text-red-600 shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-300 text-xs text-slate-700">
