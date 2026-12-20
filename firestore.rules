@@ -332,15 +332,19 @@ service cloud.firestore {
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'email', 'displayName', 'photoURL', 'categoryMode',
-          'voiceBriefingEnabled', 'voiceName', 'reminderDaysBefore',
-          'autoSendEnabled', 'defaultPersonalChannel', 'defaultBusinessChannel',
-          'favoriteMessageIds', 'webhookUrl', 'updatedAt'
-        ]);
+        && (
+          !('uid' in existing()) || (
+            incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'displayName', 'photoURL', 'categoryMode',
+              'voiceBriefingEnabled', 'voiceName', 'reminderDaysBefore',
+              'autoSendEnabled', 'defaultPersonalChannel', 'defaultBusinessChannel',
+              'favoriteMessageIds', 'webhookUrl', 'timezoneName', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if false;
     }
 

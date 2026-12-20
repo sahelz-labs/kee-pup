@@ -65,7 +65,7 @@ export async function getOrCreateUserProfile(user: User): Promise<UserProfile> {
   const ref = doc(db, 'users', user.uid);
   try {
     const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (snap.exists() && snap.data()?.uid && snap.data()?.createdAt) {
       const existingData = snap.data() as Partial<UserProfile>;
       const backfill: Record<string, unknown> = {};
       if (!Array.isArray(existingData.favoriteMessageIds)) {
@@ -121,7 +121,7 @@ export async function getOrCreateUserSubscription(uid: string): Promise<UserSubs
   const ref = doc(db, 'subscriptions', uid);
   try {
     const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (snap.exists() && snap.data()?.uid && snap.data()?.createdAt) {
       const data = snap.data() as UserSubscription;
       // Check if trial or non-renewing paid subscription expired
       const expMs = new Date(data.expiresAtIso).getTime();
