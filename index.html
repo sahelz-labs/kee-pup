@@ -3,12 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Kee Pup — Personal &amp; Business Relationship Assistant</title>
-    <meta name="description" content="AI-powered personal and business relationship assistant for tracking birthdays, milestones, two-day reminders, and crafting personalized messages." />
-    <meta property="og:title" content="Kee Pup — Personal &amp; Business Relationship Assistant" />
-    <meta property="og:description" content="Remember important people, customers, and special occasions with personalized AI messages and voice briefings." />
+    <title>Kee Pup — AI Birthday, Client Milestone &amp; Relationship Assistant</title>
+    <meta
+      name="description"
+      content="Never miss a birthday, anniversary, or client milestone. Kee Pup by Sahelz Labs separates Personal & Business contacts, sends 2-day reminders, scans handwritten lists, and crafts personalized AI wishes."
+    />
+    <meta
+      name="keywords"
+      content="Kee Pup, Sahelz Labs, birthday reminder app, client relationship manager, personal CRM, AI birthday wishes, anniversary reminder app, automated WhatsApp email wishes, Android relationship assistant"
+    />
+    <meta name="author" content="Sahelz Labs" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://kee-pup.up.railway.app/" />
+
+    <!-- Open Graph -->
+    <meta property="og:site_name" content="Kee Pup" />
+    <meta property="og:url" content="https://kee-pup.up.railway.app/" />
+    <meta property="og:title" content="Kee Pup — AI Birthday, Client Milestone &amp; Relationship Assistant" />
+    <meta
+      property="og:description"
+      content="Remember friends, family, and customers effortlessly with AI camera scanning, daily voice briefings, and automated reminders."
+    />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://kee-pup.up.railway.app/pwa-512x512.png" />
+
+    <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Kee Pup — AI Relationship &amp; Reminder Assistant" />
+    <meta
+      name="twitter:description"
+      content="Track birthdays, anniversaries, and client milestones with AI-crafted wishes and 2-day push reminders."
+    />
+    <meta name="twitter:image" content="https://kee-pup.up.railway.app/pwa-512x512.png" />
+
+    <!-- PWA & Mobile -->
     <meta name="theme-color" content="#0f766e" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -16,6 +44,56 @@
     <meta name="apple-mobile-web-app-title" content="Kee Pup" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+
+    <!-- Structured Data (JSON-LD) for Google Search Rich Results -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "Kee Pup",
+            "applicationCategory": "ProductivityApplication",
+            "operatingSystem": "Web, Android",
+            "url": "https://kee-pup.up.railway.app/",
+            "author": {
+              "@type": "Organization",
+              "name": "Sahelz Labs",
+              "url": "https://sahelzlabs.com"
+            },
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD",
+              "description": "Free tier forever; 7-day Pro Trial & $1.50/month or $12/year Pro plans"
+            },
+            "description": "AI-powered personal and business relationship assistant for tracking birthdays, anniversaries, and client milestones with out-of-app reminders and personalized messages."
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "If I start on the Kee Pup Web App, will my data appear on Android?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Both the Web App and Android App share your same Firebase workspace so contacts, occasions, and triggers sync automatically."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Are my personal contacts and business clients kept separate?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Personal Contacts and Business Contacts are stored in separate workspaces with distinct fields and AI tone rules."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -25,4 +103,3 @@
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

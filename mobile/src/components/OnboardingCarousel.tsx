@@ -17,23 +17,23 @@ const { width } = Dimensions.get('window');
 const SLIDES = [
   {
     id: '1',
-    tag: 'PRIVATE WORKSPACES',
-    title: 'Never Miss Who Matters',
-    body: 'Keep friends & family in one private space and clients & customers in another—with zero overlap.',
+    tag: 'STAY CLOSE',
+    title: 'Never Forget a Birthday or Client',
+    body: 'Keep your friends and family in one list, and your customers in another—so you never mix them up.',
     icon: HeartHandshake,
   },
   {
     id: '2',
-    tag: 'EFFORTLESS CAPTURE',
-    title: 'Import, Snap, or Speak',
-    body: 'Import your phone contacts in 1 tap, snap handwritten lists with AI Camera Scan, or just tell Kee Pup.',
+    tag: 'SAVE IN SECONDS',
+    title: 'Add People Effortlessly',
+    body: 'Import contacts straight from your phone, snap a photo of a written list, or just type a quick note.',
     icon: Camera,
   },
   {
     id: '3',
-    tag: 'TIMELY ACTION',
-    title: 'Android Alerts & 1-Tap Wishes',
-    body: 'Get native Android reminders ahead of every big date and send AI-crafted wishes via WhatsApp, SMS, or Email.',
+    tag: 'TIMELY WISHES',
+    title: 'Get Reminded & Send in One Tap',
+    body: 'Get notified ahead of every big day and send a warm WhatsApp, text, or email without starting from scratch.',
     icon: Bell,
   },
 ];

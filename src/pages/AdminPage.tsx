@@ -171,6 +171,16 @@ const AdminPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    document.title = 'Kee Pup Admin Console';
+    const meta = document.querySelector('meta[name="robots"]');
+    const prev = meta?.getAttribute('content') || '';
+    if (meta) meta.setAttribute('content', 'noindex, nofollow');
+    return () => {
+      if (meta && prev) meta.setAttribute('content', prev);
+    };
+  }, []);
+
+  useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
       setFirebaseUser(u);
       setAuthReady(true);

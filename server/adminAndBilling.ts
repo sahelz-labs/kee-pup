@@ -614,10 +614,11 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
       if (adminDb) {
         await adminDb.collection('site_visits').add(visitRecord);
         if (uid) {
-          await adminDb
-            .collection('users')
-            .doc(uid)
-            .set({ lastActiveAtIso: nowIso }, { merge: true });
+          const userRef = adminDb.collection('users').doc(uid);
+          const userSnap = await userRef.get();
+          if (userSnap.exists) {
+            await userRef.update({ lastActiveAtIso: nowIso });
+          }
         }
       } else {
         let visits: typeof visitRecord[] = [];

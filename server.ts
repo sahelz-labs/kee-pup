@@ -1965,6 +1965,16 @@ Upcoming occasions: ${JSON.stringify((upcomingOccasions || []).slice(0, 12))}`,
     }
   });
 
+  app.get('/sitemap.xml', (_req, res) => {
+    const filePath = path.resolve(__dirname, IS_PRODUCTION ? 'dist/sitemap.xml' : 'public/sitemap.xml');
+    res.type('application/xml').sendFile(filePath);
+  });
+
+  app.get('/robots.txt', (_req, res) => {
+    const filePath = path.resolve(__dirname, IS_PRODUCTION ? 'dist/robots.txt' : 'public/robots.txt');
+    res.type('text/plain').sendFile(filePath);
+  });
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

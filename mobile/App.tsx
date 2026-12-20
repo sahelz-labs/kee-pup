@@ -790,7 +790,9 @@ function KeePupMobile() {
               {authBusy ? 'Please wait...' : isSignUp ? 'Create Account' : 'Sign In'}
             </Text>
           </TouchableOpacity>
-          {googleAndroidClientId || googleWebClientId ? (
+          {(Platform.OS === 'android'
+            ? Boolean(googleAndroidClientId)
+            : Boolean(googleAndroidClientId || googleWebClientId)) ? (
             <GoogleSignInButton
               androidClientId={googleAndroidClientId}
               webClientId={googleWebClientId}
@@ -803,7 +805,7 @@ function KeePupMobile() {
               onPress={() =>
                 Alert.alert(
                   'Google Sign-In Setup',
-                  'Add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID (from Firebase Console → Auth → Google → Web SDK configuration) in EAS Environment Variables to enable 1-tap Google Sign-In in this APK.',
+                  'Add EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID (from Google Cloud / Firebase Console for com.sahelzlabs.keepup) in Expo EAS Environment Variables to enable 1-tap Google Sign-In. Email & Password works right now!',
                 )
               }
               style={[
