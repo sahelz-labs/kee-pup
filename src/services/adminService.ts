@@ -282,4 +282,27 @@ export const adminApi = {
     if (!res.ok) throw new Error(data.error || `APK upload failed (${res.status})`);
     return data;
   },
+  getSupportTickets: () =>
+    adminFetch<{ tickets: SupportTicket[] }>('/api/admin/support'),
+  replySupportTicket: (id: string, reply: string) =>
+    adminFetch<{ ok: boolean }>(`/api/admin/support/${encodeURIComponent(id)}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ reply }),
+    }),
 };
+
+export interface SupportTicket {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  subject: string;
+  message: string;
+  status: 'open' | 'replied' | 'closed';
+  adminReply: string;
+  repliedBy: string;
+  repliedAtIso: string;
+  userReadReply: boolean;
+  createdAtIso: string;
+  updatedAtIso: string;
+}

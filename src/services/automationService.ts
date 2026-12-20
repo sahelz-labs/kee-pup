@@ -199,3 +199,59 @@ export async function sendActivityEmail(params: {
     // Non-fatal email notification
   }
 }
+
+export interface UserSupportTicket {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  subject: string;
+  message: string;
+  status: 'open' | 'replied' | 'closed';
+  adminReply: string;
+  repliedBy: string;
+  repliedAtIso: string;
+  userReadReply: boolean;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export async function fetchSupportTickets(): Promise<{
+  tickets: UserSupportTicket[];
+  unreadReplies: number;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/support/tickets', { headers });
+  if (!res.ok) throw new Error('Unable to load support tickets.');
+  return (await res.json()) as { tickets: UserSupportTicket[]; unreadReplies: number };
+}
+
+export async function submitSupportTicket(params: {
+  subject: string;
+  message: string;
+  displayName?: string;
+}): Promise<UserSupportTicket> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/support/tickets', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to submit support ticket.');
+  }
+  return (data as { ticket: UserSupportTicket }).ticket;
+}
+
+export async function markSupportTicketRead(id: string): Promise<void> {
+  try {
+    const headers = await getAuthHeaders();
+    await fetch(`/api/support/tickets/${encodeURIComponent(id)}/read`, {
+      method: 'POST',
+      headers,
+    });
+  } catch {
+    // Non-fatal
+  }
+}

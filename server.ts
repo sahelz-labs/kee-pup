@@ -656,24 +656,53 @@ async function processDueOccasionRemindersLoop() {
     if (!(await isUserSubscriptionActive(rec.ownerId))) continue;
     const daysUntil = getDaysUntilMonthDay(rec.monthDay);
     if (daysUntil <= rec.reminderDaysBefore) {
+      const when =
+        daysUntil === 0
+          ? 'Today'
+          : daysUntil === 1
+            ? 'Tomorrow'
+            : `In ${daysUntil} days`;
+      let notified = false;
       const subs = pushSubsStore[rec.ownerId] || [];
       if (subs.length > 0) {
-        const when =
-          daysUntil === 0
-            ? 'Today'
-            : daysUntil === 1
-              ? 'Tomorrow'
-              : `In ${daysUntil} days`;
         const res = await sendPushToUser(rec.ownerId, {
           title: `Kee Pup Reminder: ${rec.title}`,
           body: `${when} (${rec.monthDay}) — Open Kee Pup to send or schedule a personalized wish for ${rec.contactName}.`,
           url: '/app',
           tag: `occ-${rec.id}-${todayIso}`,
         });
-        if (res.sent > 0) {
-          rec.lastNotifiedDateIso = todayIso;
-          changed = true;
+        if (res.sent > 0) notified = true;
+      }
+
+      if (adminApp && process.env.RESEND_API_KEY) {
+        try {
+          const userRecord = await getAdminAuth(adminApp).getUser(rec.ownerId);
+          const ownerEmail = userRecord.email;
+          if (ownerEmail) {
+            const fromAddress = process.env.RESEND_FROM_EMAIL || 'Kee Pup <onboarding@resend.dev>';
+            const mailRes = await fetch('https://api.resend.com/emails', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                from: fromAddress,
+                to: [ownerEmail],
+                subject: `Kee Pup Reminder: ${rec.title} (${when})`,
+                html: `<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#07151a;color:#e2e8f0;border-radius:16px;border:1px solid #14b8a633"><p style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#2dd4bf;margin:0 0 8px">Kee Pup Occasion Reminder</p><h2 style="margin:0 0 12px;color:#ffffff">${rec.title} — ${when}</h2><p style="line-height:1.6;color:#cbd5e1"><strong>${rec.contactName}</strong> has an upcoming occasion on <strong>${rec.monthDay}</strong>.</p><p style="line-height:1.6;color:#cbd5e1">Open Kee Pup to generate an AI-personalized wish or schedule an automated delivery.</p><p style="margin-top:20px"><a href="${process.env.APP_URL || 'https://kee-pup.up.railway.app'}/app" style="display:inline-block;padding:10px 18px;background:#14b8a6;color:#042f2e;font-weight:700;border-radius:10px;text-decoration:none">Open Kee Pup</a></p><p style="margin-top:20px;font-size:12px;color:#64748b">Sahelz Labs · Kee Pup</p></div>`,
+              }),
+            });
+            if (mailRes.ok) notified = true;
+          }
+        } catch {
+          // non-fatal
         }
+      }
+
+      if (notified) {
+        rec.lastNotifiedDateIso = todayIso;
+        changed = true;
       }
     }
   }

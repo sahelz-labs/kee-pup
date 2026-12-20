@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, LogOut } from 'lucide-react';
+import { Check, LifeBuoy, LogOut, MessageSquare, Send } from 'lucide-react';
 import type {
   CategoryMode,
   ChannelType,
@@ -14,6 +14,7 @@ import type {
 } from '../services/automationService';
 import { SubscriptionSection } from './SubscriptionSection';
 import { OutOfAppNotificationsCard } from './OutOfAppNotificationsCard';
+import { markSupportTicketRead, submitSupportTicket, type UserSupportTicket } from '../services/automationService';
 
 interface SettingsViewProps {
   profile: UserProfile;
@@ -38,6 +39,10 @@ interface SettingsViewProps {
   onDeleteAccount: () => Promise<void>;
   onDevicesCountChange?: (count: number) => void;
   onReplayWalkthrough?: () => void;
+  supportTickets?: UserSupportTicket[];
+  onSupportTicketsUpdated?: () => Promise<void> | void;
+  focusSupport?: boolean;
+  onClearFocusSupport?: () => void;
 }
 
 const VOICES: { id: VoiceName; label: string }[] = [
@@ -62,6 +67,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDeleteAccount,
   onDevicesCountChange,
   onReplayWalkthrough,
+  supportTickets = [],
+  onSupportTicketsUpdated,
+  focusSupport,
+  onClearFocusSupport,
 }) => {
   const [categoryMode, setCategoryMode] = useState<CategoryMode>(profile.categoryMode);
   const [voiceBriefingEnabled, setVoiceBriefingEnabled] = useState(profile.voiceBriefingEnabled);
@@ -78,6 +87,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     profile.defaultBusinessChannel || 'email',
   );
   const [webhookUrl, setWebhookUrl] = useState(profile.webhookUrl || '');
+  const [supportSubject, setSupportSubject] = useState('');
+  const [supportMessage, setSupportMessage] = useState('');
+  const [supportSending, setSupportSending] = useState(false);
+  const [supportNotice, setSupportNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const supportSectionRef = React.useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (focusSupport && supportSectionRef.current) {
+      supportSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      onClearFocusSupport?.();
+    }
+  }, [focusSupport, onClearFocusSupport]);
+
+  const handleSubmitSupport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supportSubject.trim() || !supportMessage.trim()) return;
+    setSupportSending(true);
+    setSupportNotice(null);
+    try {
+      await submitSupportTicket({
+        subject: supportSubject.trim(),
+        message: supportMessage.trim(),
+        displayName: profile.displayName || '',
+      });
+      setSupportSubject('');
+      setSupportMessage('');
+      setSupportNotice({
+        type: 'ok',
+        text: 'Your message has been sent to Sahelz Labs Support. You will get an email and notification bell alert when we reply.',
+      });
+      await onSupportTicketsUpdated?.();
+    } catch (err) {
+      setSupportNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to send support message right now.',
+      });
+    } finally {
+      setSupportSending(false);
+    }
+  };
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -444,6 +493,125 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </form>
+
+      <section
+        ref={supportSectionRef}
+        id="support-center"
+        className="bg-white dark:bg-[#09181d] border border-slate-200 dark:border-teal-500/20 rounded-2xl p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-300 shrink-0">
+              <LifeBuoy className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Contact Sahelz Labs Support
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Need help with billing, reminders, or your account? Replies arrive here, in your Notification Bell, and by email.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmitSupport} className="space-y-3">
+          <input
+            type="text"
+            value={supportSubject}
+            onChange={(e) => setSupportSubject(e.target.value)}
+            placeholder="Subject (e.g., Billing question, Contact sync help)"
+            maxLength={120}
+            className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-teal-500/25 bg-slate-50 dark:bg-[#061014] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+          />
+          <textarea
+            value={supportMessage}
+            onChange={(e) => setSupportMessage(e.target.value)}
+            placeholder="Describe how we can help..."
+            rows={3}
+            maxLength={2000}
+            className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-teal-500/25 bg-slate-50 dark:bg-[#061014] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+          />
+          {supportNotice && (
+            <div
+              className={`rounded-xl px-3.5 py-2.5 text-xs font-medium border ${
+                supportNotice.type === 'ok'
+                  ? 'bg-teal-500/10 border-teal-500/30 text-teal-700 dark:text-teal-300'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {supportNotice.text}
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={supportSending || !supportSubject.trim() || !supportMessage.trim()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-teal-700 dark:bg-teal-500 hover:bg-teal-800 dark:hover:bg-teal-400 text-white dark:text-slate-950 disabled:opacity-50 cursor-pointer transition-all"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{supportSending ? 'Sending...' : 'Send to Support'}</span>
+          </button>
+        </form>
+
+        {supportTickets.length > 0 && (
+          <div className="pt-3 border-t border-slate-200/80 dark:border-teal-500/15 space-y-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Your Support Conversations
+            </p>
+            {supportTickets.map((t) => (
+              <div
+                key={t.id}
+                className="rounded-xl border border-slate-200/80 dark:border-teal-500/20 bg-slate-50/80 dark:bg-[#061014] p-3.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MessageSquare className="w-3.5 h-3.5 text-teal-500 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                      {t.subject}
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                      t.status === 'replied'
+                        ? 'bg-teal-500/15 text-teal-600 dark:text-teal-300 border border-teal-500/30'
+                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30'
+                    }`}
+                  >
+                    {t.status === 'replied' && !t.userReadReply ? 'New Reply' : t.status}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {t.message}
+                </p>
+                {t.adminReply && (
+                  <div className="rounded-lg bg-teal-500/10 border border-teal-500/25 p-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+                        Sahelz Labs Support Reply
+                      </span>
+                      {!t.userReadReply && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await markSupportTicketRead(t.id);
+                            await onSupportTicketsUpdated?.();
+                          }}
+                          className="text-[10px] font-semibold text-teal-600 dark:text-teal-300 underline cursor-pointer"
+                        >
+                          Mark as read
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-800 dark:text-slate-100 whitespace-pre-wrap">
+                      {t.adminReply}
+                    </p>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <section className="bg-white border border-red-200 rounded-xl p-6">
         <h2 className="text-sm font-semibold text-red-700">Delete account</h2>

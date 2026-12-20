@@ -461,7 +461,30 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
       for (const d of snap.docs) {
         const sub = d.data() as Record<string, unknown>;
         const expMs = typeof sub.expiresAtIso === 'string' ? new Date(sub.expiresAtIso).getTime() : 0;
-        if (!Number.isFinite(expMs) || expMs > nowMs) continue;
+        if (!Number.isFinite(expMs)) continue;
+
+        // 2-Day "Remember to Cancel" Trial Ending Reminder Email
+        const msLeft = expMs - nowMs;
+        if (msLeft > 0 && msLeft <= 2 * 86_400_000 && !sub.trialEndingEmailSent) {
+          const uid = d.id;
+          const tokenSnap = await adminDb.collection('billing_tokens').doc(uid).get();
+          const tokenData = tokenSnap.exists ? (tokenSnap.data() as Record<string, unknown>) : null;
+          const userEmail = typeof tokenData?.email === 'string' ? tokenData.email : '';
+          const targetPlan = sub.trialAutoChargePlan === 'annual' ? 'annual' : 'monthly';
+          const renewPrice = targetPlan === 'annual' ? cfg.annualPriceUsd : cfg.monthlyPriceUsd;
+          if (userEmail) {
+            await sendActivityEmail({
+              to: userEmail,
+              subject: 'Reminder: Your Kee Pup Pro Trial ends in 2 days',
+              heading: 'Your 7-Day Pro Trial is ending soon',
+              body: `Your Kee Pup Pro Trial ends on ${String(sub.expiresAtIso).slice(0, 10)}. If you keep auto-renew on, your card will be billed $${renewPrice.toFixed(2)} USD for the ${targetPlan} plan. Want to switch to Free? Cancel anytime in Settings → Subscription before then.`,
+            });
+          }
+          await d.ref.set({ trialEndingEmailSent: true }, { merge: true });
+          continue;
+        }
+
+        if (expMs > nowMs) continue;
 
         const uid = d.id;
         const targetPlan = sub.trialAutoChargePlan === 'annual' ? 'annual' : 'monthly';
@@ -2010,6 +2033,15 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
         createdAt: FieldValue.serverTimestamp(),
       });
 
+      if (req.authUser!.email) {
+        await sendActivityEmail({
+          to: req.authUser!.email,
+          subject: `Kee Pup Promo Redeemed: +${bonusDays} Bonus Days`,
+          heading: `Code ${code} applied!`,
+          body: `We added +${bonusDays} bonus days to your Kee Pup plan. Your access is now valid until ${newExpiresAtIso.slice(0, 10)}.`,
+        });
+      }
+
       res.json({
         ok: true,
         code,
@@ -2085,5 +2117,171 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
       return;
     }
     res.status(404).send('No Android APK has been uploaded yet.');
+  });
+
+  // =========================================================================
+  // SUPPORT TICKETS (USER <-> ADMIN + IN-APP NOTIFICATIONS + EMAILS)
+  // =========================================================================
+  app.get('/api/support/tickets', requireFirebaseUser, async (req: AdminRequest, res) => {
+    if (!adminDb) {
+      res.json({ tickets: [], unreadReplies: 0 });
+      return;
+    }
+    const uid = req.authUser!.uid;
+    const snap = await adminDb
+      .collection('support_tickets')
+      .where('uid', '==', uid)
+      .get();
+    const tickets = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }))
+      .sort((a, b) =>
+        String((b as Record<string, unknown>).updatedAtIso || '').localeCompare(
+          String((a as Record<string, unknown>).updatedAtIso || ''),
+        ),
+      );
+    const unreadReplies = tickets.filter(
+      (t) =>
+        (t as Record<string, unknown>).status === 'replied' &&
+        (t as Record<string, unknown>).userReadReply === false,
+    ).length;
+    res.json({ tickets, unreadReplies });
+  });
+
+  app.post('/api/support/tickets', requireFirebaseUser, async (req: AdminRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Support requires server database connection.' });
+      return;
+    }
+    const uid = req.authUser!.uid;
+    const email = req.authUser!.email || '';
+    const subject =
+      typeof req.body?.subject === 'string' ? req.body.subject.trim().slice(0, 140) : '';
+    const message =
+      typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 3000) : '';
+    const displayName =
+      typeof req.body?.displayName === 'string'
+        ? req.body.displayName.trim().slice(0, 120)
+        : email.split('@')[0] || 'Kee Pup User';
+
+    if (!subject || !message) {
+      res.status(400).json({ error: 'Please enter both a subject and a message.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const id = `sup_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const ticket = {
+      id,
+      uid,
+      email,
+      displayName,
+      subject,
+      message,
+      status: 'open',
+      adminReply: '',
+      repliedBy: '',
+      repliedAtIso: '',
+      userReadReply: true,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+
+    await adminDb.collection('support_tickets').doc(id).set(ticket);
+
+    if (email) {
+      await sendActivityEmail({
+        to: email,
+        subject: `Kee Pup Support Received: ${subject}`,
+        heading: 'We received your support message',
+        body: `Hi ${displayName},\n\nOur team received your message ("${subject}"). You will get an email and an in-app notification bell alert as soon as we reply.`,
+      });
+    }
+    await sendActivityEmail({
+      to: 'sahelzlabs@gmail.com',
+      subject: `[Kee Pup Support] ${subject} (${email})`,
+      heading: 'New Support Ticket',
+      body: `From: ${displayName} (${email})\nTicket ID: ${id}\n\n${message}\n\nReply in /admin → Support.`,
+    });
+
+    res.json({ ok: true, ticket });
+  });
+
+  app.post('/api/support/tickets/:id/read', requireFirebaseUser, async (req: AdminRequest, res) => {
+    if (!adminDb) {
+      res.json({ ok: true });
+      return;
+    }
+    const uid = req.authUser!.uid;
+    const id = String(req.params.id || '');
+    const ref = adminDb.collection('support_tickets').doc(id);
+    const snap = await ref.get();
+    if (snap.exists && (snap.data() as Record<string, unknown>).uid === uid) {
+      await ref.update({ userReadReply: true });
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/support', requireAdmin, async (_req, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Firebase Admin is required.' });
+      return;
+    }
+    const snap = await adminDb
+      .collection('support_tickets')
+      .orderBy('updatedAtIso', 'desc')
+      .limit(200)
+      .get();
+    res.json({ tickets: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
+  });
+
+  app.post('/api/admin/support/:id/reply', requireAdmin, async (req: AdminRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Firebase Admin is required.' });
+      return;
+    }
+    const id = String(req.params.id || '');
+    const reply =
+      typeof req.body?.reply === 'string' ? req.body.reply.trim().slice(0, 3000) : '';
+    if (!reply) {
+      res.status(400).json({ error: 'Reply message cannot be empty.' });
+      return;
+    }
+
+    const ref = adminDb.collection('support_tickets').doc(id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      res.status(404).json({ error: 'Support ticket not found.' });
+      return;
+    }
+
+    const ticket = snap.data() as Record<string, unknown>;
+    const nowIso = new Date().toISOString();
+    await ref.update({
+      adminReply: reply,
+      repliedBy: req.adminUser!.email,
+      repliedAtIso: nowIso,
+      status: 'replied',
+      userReadReply: false,
+      updatedAtIso: nowIso,
+    });
+
+    await logAdminAudit(
+      req.adminUser!,
+      'support.reply',
+      id,
+      `Replied to ${String(ticket.email || ticket.uid)}`,
+    );
+
+    const userEmail = typeof ticket.email === 'string' ? ticket.email : '';
+    if (userEmail) {
+      await sendActivityEmail({
+        to: userEmail,
+        subject: `Re: ${String(ticket.subject || 'Kee Pup Support')}`,
+        heading: 'Kee Pup Support replied to your message',
+        body: `${reply}\n\nOpen Kee Pup → Notification Bell or Settings → Support anytime to follow up.`,
+      });
+    }
+
+    res.json({ ok: true });
   });
 }

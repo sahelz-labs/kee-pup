@@ -4,6 +4,7 @@ import {
   BackHandler,
   Linking,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -14,6 +15,7 @@ import { makeRedirectUri } from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as Contacts from 'expo-contacts';
 import * as ImagePicker from 'expo-image-picker';
+import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import * as WebBrowser from 'expo-web-browser';
 import { Bell, Camera, CheckCircle2, RefreshCw, ShieldCheck, Users, WifiOff } from 'lucide-react-native';
@@ -22,8 +24,32 @@ import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 const NativeWebView = WebView as unknown as React.ComponentType<Record<string, unknown>>;
 import { OnboardingCarousel } from './src/components/OnboardingCarousel';
 import { API_BASE_URL } from './src/config';
-import { importPhoneContacts, requestAndroidNotificationPermission } from './src/services/native';
+import { importPhoneContacts, requestAndroidNotificationPermission, scheduleOfflineOccasionReminders } from './src/services/native';
 import { useAuroraTheme } from './src/theme';
+
+const OFFLINE_SNAPSHOT_KEY = '@keepup_offline_snapshot';
+
+const NATIVE_SHELL_JS = `
+(function() {
+  try {
+    var meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'viewport';
+      document.head.appendChild(meta);
+    }
+    meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+    var style = document.getElementById('__keepup_native_css');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = '__keepup_native_css';
+      style.textContent = '* { -webkit-tap-highlight-color: transparent; } html, body { overscroll-behavior-y: contain; -webkit-touch-callout: none; }';
+      document.head.appendChild(style);
+    }
+  } catch (e) {}
+})();
+true;
+`;
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -145,6 +171,10 @@ function KeePupNativeShell() {
   const [webError, setWebError] = useState(false);
   const [permsBusy, setPermsBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+  const [offlineSnapshot, setOfflineSnapshot] = useState<{
+    contacts: Array<{ id: string; name: string; category: string; relationship: string; phone: string; email: string }>;
+    occasions: Array<{ id: string; title: string; contactName: string; monthDay: string; reminderDaysBefore?: number }>;
+  } | null>(null);
 
   const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '';
   const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
@@ -160,10 +190,18 @@ function KeePupNativeShell() {
 
   useEffect(() => {
     void (async () => {
-      const [onb, permDone] = await Promise.all([
+      const [onb, permDone, cachedSnap] = await Promise.all([
         AsyncStorage.getItem('@keepup_onboarded'),
         AsyncStorage.getItem('@keepup_perms_done'),
+        AsyncStorage.getItem(OFFLINE_SNAPSHOT_KEY),
       ]);
+      if (cachedSnap) {
+        try {
+          setOfflineSnapshot(JSON.parse(cachedSnap));
+        } catch {
+          // ignore
+        }
+      }
       if (onb !== 'true') {
         setStep('onboarding');
       } else if (permDone !== 'true') {
@@ -182,7 +220,13 @@ function KeePupNativeShell() {
       }
       return false;
     });
-    return () => sub.remove();
+    const notifSub = Notifications.addNotificationResponseReceivedListener(() => {
+      webRef.current?.injectJavaScript("window.__keepupOpenSection?.('occasions'); true;");
+    });
+    return () => {
+      sub.remove();
+      notifSub.remove();
+    };
   }, [step, canGoBack]);
 
   const handleGrantPermissions = async () => {
@@ -226,6 +270,15 @@ function KeePupNativeShell() {
             'err',
           );
           webRef.current?.injectJavaScript('window.__keepupNativeContactsImport?.([]); true;');
+        }
+      } else if (payload.type === 'SYNC_OFFLINE_CACHE') {
+        const snap = (payload as { payload?: typeof offlineSnapshot }).payload;
+        if (snap) {
+          setOfflineSnapshot(snap);
+          void AsyncStorage.setItem(OFFLINE_SNAPSHOT_KEY, JSON.stringify(snap));
+          if (Array.isArray(snap.occasions)) {
+            void scheduleOfflineOccasionReminders(snap.occasions);
+          }
         }
       }
     } catch {
@@ -407,35 +460,154 @@ function KeePupNativeShell() {
       )}
 
       {webError ? (
-        <View style={[styles.center, { padding: 24, gap: 14 }]}>
-          <WifiOff size={42} color={palette.teal} />
-          <Text style={{ color: palette.text, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>
-            You appear to be offline
-          </Text>
-          <Text style={{ color: palette.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 20 }}>
-            Kee Pup needs an internet connection on first sync. Connect to Wi-Fi or mobile data and
-            tap Retry.
-          </Text>
-          <TouchableOpacity
-            onPress={() => {
-              setWebError(false);
-              setWebLoading(true);
-              webRef.current?.reload();
-            }}
+        <ScrollView
+          style={{ flex: 1, backgroundColor: palette.bg }}
+          contentContainerStyle={{ padding: 20, gap: 16 }}
+        >
+          <View
             style={{
-              flexDirection: 'row',
+              backgroundColor: palette.card,
+              borderColor: palette.cardBorder,
+              borderWidth: 1,
+              borderRadius: 20,
+              padding: 20,
               alignItems: 'center',
-              gap: 8,
-              backgroundColor: palette.teal,
-              borderRadius: 14,
-              paddingHorizontal: 22,
-              paddingVertical: 13,
+              gap: 10,
             }}
           >
-            <RefreshCw size={16} color="#fff" />
-            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14 }}>Retry</Text>
-          </TouchableOpacity>
-        </View>
+            <WifiOff size={34} color={palette.teal} />
+            <Text style={{ color: palette.text, fontSize: 17, fontWeight: '800', textAlign: 'center' }}>
+              Offline Mode Active
+            </Text>
+            <Text style={{ color: palette.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 19 }}>
+              {offlineSnapshot
+                ? 'You are offline, but your local Kee Pup reminders and cached contacts remain ready below.'
+                : 'Kee Pup needs an internet connection on first sync. Connect to Wi-Fi or mobile data and tap Retry.'}
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                setWebError(false);
+                setWebLoading(true);
+                webRef.current?.reload();
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: palette.teal,
+                borderRadius: 12,
+                paddingHorizontal: 20,
+                paddingVertical: 11,
+                marginTop: 4,
+              }}
+            >
+              <RefreshCw size={15} color="#fff" />
+              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Reconnect & Sync</Text>
+            </TouchableOpacity>
+          </View>
+
+          {offlineSnapshot && offlineSnapshot.occasions.length > 0 && (
+            <View style={{ gap: 10 }}>
+              <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>
+                UPCOMING OCCASIONS (CACHED)
+              </Text>
+              {offlineSnapshot.occasions.slice(0, 12).map((occ) => (
+                <View
+                  key={occ.id}
+                  style={{
+                    backgroundColor: palette.card,
+                    borderColor: palette.cardBorder,
+                    borderWidth: 1,
+                    borderRadius: 16,
+                    padding: 14,
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700' }}>
+                      {occ.title}
+                    </Text>
+                    <Text style={{ color: palette.textMuted, fontSize: 12 }}>{occ.contactName}</Text>
+                  </View>
+                  <View
+                    style={{
+                      backgroundColor: palette.tealSoft,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 10,
+                    }}
+                  >
+                    <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
+                      {occ.monthDay}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {offlineSnapshot && offlineSnapshot.contacts.length > 0 && (
+            <View style={{ gap: 10 }}>
+              <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>
+                SAVED CONTACTS ({offlineSnapshot.contacts.length})
+              </Text>
+              {offlineSnapshot.contacts.slice(0, 20).map((c) => (
+                <View
+                  key={c.id}
+                  style={{
+                    backgroundColor: palette.card,
+                    borderColor: palette.cardBorder,
+                    borderWidth: 1,
+                    borderRadius: 16,
+                    padding: 14,
+                    gap: 8,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700' }}>{c.name}</Text>
+                    <Text style={{ color: palette.textMuted, fontSize: 11 }}>{c.relationship}</Text>
+                  </View>
+                  {(c.phone || c.email) && (
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      {c.phone ? (
+                        <TouchableOpacity
+                          onPress={() => void Linking.openURL(`tel:${c.phone}`)}
+                          style={{
+                            backgroundColor: palette.tealSoft,
+                            paddingHorizontal: 12,
+                            paddingVertical: 6,
+                            borderRadius: 10,
+                          }}
+                        >
+                          <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
+                            Call
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {c.phone ? (
+                        <TouchableOpacity
+                          onPress={() => void Linking.openURL(`sms:${c.phone}`)}
+                          style={{
+                            backgroundColor: palette.inputBg,
+                            paddingHorizontal: 12,
+                            paddingVertical: 6,
+                            borderRadius: 10,
+                          }}
+                        >
+                          <Text style={{ color: palette.text, fontSize: 12, fontWeight: '700' }}>
+                            SMS
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  )}
+                </View>
+              ))}
+            </View>
+          )}
+        </ScrollView>
       ) : (
         <View style={{ flex: 1 }}>
           <NativeWebView
@@ -448,6 +620,9 @@ function KeePupNativeShell() {
             thirdPartyCookiesEnabled
             allowsInlineMediaPlayback
             mediaPlaybackRequiresUserAction={false}
+            injectedJavaScript={NATIVE_SHELL_JS}
+            overScrollMode="never"
+            bounces={false}
             onNavigationStateChange={(nav: { canGoBack?: boolean }) =>
               setCanGoBack(Boolean(nav.canGoBack))
             }

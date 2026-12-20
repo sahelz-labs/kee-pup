@@ -59,8 +59,11 @@ import {
   syncOccasionRemindersWithServer,
   syncTriggersWithServer,
   sendActivityEmail,
+  fetchSupportTickets,
+  markSupportTicketRead,
   verifySubscriptionPayment,
   type ServerCapabilities,
+  type UserSupportTicket,
   type VerifiedSubscriptionPayment,
 } from './services/automationService';
 import { initPwaServiceWorker } from './services/pushService';
@@ -114,6 +117,25 @@ const DEFAULT_CAPABILITIES: ServerCapabilities = {
   subscribedDevicesCount: 0,
 };
 
+function formatFriendlyError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  if (!raw) return 'Something went wrong while loading your workspace. Please try again.';
+  if (raw.includes('Missing or insufficient permissions') || raw.includes('permission-denied')) {
+    return 'Your workspace permissions need a quick refresh. Please sign out and sign in again, or contact Support.';
+  }
+  if (raw.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string; message?: string };
+      if (parsed.error || parsed.message) {
+        return parsed.error || parsed.message || 'Unable to complete request.';
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return raw;
+}
+
 function KeePupShell() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -146,6 +168,10 @@ function KeePupShell() {
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [messagesSubTab, setMessagesSubTab] = useState<'library' | 'triggers'>('library');
   const [focusSubscription, setFocusSubscription] = useState(false);
+  const [supportTickets, setSupportTickets] = useState<UserSupportTicket[]>([]);
+  const [unreadSupportCount, setUnreadSupportCount] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [focusSupport, setFocusSupport] = useState(false);
 
   const [hasAutoPlayedBriefing, setHasAutoPlayedBriefing] = useState(false);
   const [markImgFailed, setMarkImgFailed] = useState(false);
@@ -172,6 +198,72 @@ function KeePupShell() {
       return next;
     });
   };
+
+  const refreshSupportTickets = async () => {
+    try {
+      const res = await fetchSupportTickets();
+      setSupportTickets(res.tickets);
+      setUnreadSupportCount(res.unreadReplies);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    (window as unknown as { __keepupOpenSection?: (sec: NavSection) => void }).__keepupOpenSection =
+      (sec) => {
+        setActiveSection(sec);
+      };
+    return () => {
+      delete (window as unknown as { __keepupOpenSection?: (sec: NavSection) => void })
+        .__keepupOpenSection;
+    };
+  }, []);
+
+  useEffect(() => {
+    const rnBridge = (
+      window as unknown as { ReactNativeWebView?: { postMessage: (msg: string) => void } }
+    ).ReactNativeWebView;
+    if (!rnBridge || !profile) return;
+    try {
+      const offlineContacts = [
+        ...personalContacts.map((c) => ({
+          id: c.id,
+          name: c.name,
+          category: 'personal',
+          relationship: c.relationship,
+          phone: c.phone || '',
+          email: c.email || '',
+        })),
+        ...businessContacts.map((c) => ({
+          id: c.id,
+          name: c.name,
+          category: 'business',
+          relationship: c.businessName || c.relationship,
+          phone: c.phone || '',
+          email: c.email || '',
+        })),
+      ].slice(0, 100);
+      const offlineOccasions = occasions.slice(0, 100).map((o) => ({
+        id: o.id,
+        title: o.title,
+        contactName: o.contactName,
+        monthDay: o.monthDay,
+        reminderDaysBefore: o.reminderDaysBefore ?? 2,
+      }));
+      rnBridge.postMessage(
+        JSON.stringify({
+          type: 'SYNC_OFFLINE_CACHE',
+          payload: {
+            contacts: offlineContacts,
+            occasions: offlineOccasions,
+          },
+        }),
+      );
+    } catch {
+      // ignore
+    }
+  }, [profile, personalContacts, businessContacts, occasions]);
 
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -323,6 +415,25 @@ function KeePupShell() {
         setScheduledTriggers(data.scheduledTriggers);
         setTransactions(data.transactions);
         setActivities(data.activities);
+        fetchSupportTickets()
+          .then((res) => {
+            setSupportTickets(res.tickets);
+            setUnreadSupportCount(res.unreadReplies);
+          })
+          .catch(() => {});
+        try {
+          const welcomeKey = `keepup_welcome_sent_${firebaseUser.uid}`;
+          if (userProf.categoryMode === 'unset' && !localStorage.getItem(welcomeKey)) {
+            localStorage.setItem(welcomeKey, '1');
+            void sendActivityEmail({
+              subject: 'Welcome to Kee Pup by Sahelz Labs!',
+              heading: `Welcome, ${userProf.displayName || 'Friend'}!`,
+              body: 'Your private relationship & occasion workspace is ready. Add your first contacts, turn on smart reminders, and never miss a meaningful moment.',
+            });
+          }
+        } catch {
+          // ignore
+        }
         try {
           if (!localStorage.getItem(`keepup_walkthrough_done_${firebaseUser.uid}`)) {
             setWalkthroughOpen(true);
@@ -372,11 +483,7 @@ function KeePupShell() {
           }
         }
       } catch (err) {
-        setAuthError(
-          err instanceof Error
-            ? `Unable to load workspace: ${err.message}`
-            : 'Unable to load workspace. Make sure Firestore rules are published.',
-        );
+        setAuthError(formatFriendlyError(err));
         await signOut(auth);
       } finally {
         setLoadingWorkspace(false);
@@ -816,6 +923,13 @@ function KeePupShell() {
   ) => {
     const updatedSub = await updateSubscriptionSettings(user.uid, updates);
     setSubscription(updatedSub);
+    if (updates.status === 'cancelled') {
+      void sendActivityEmail({
+        subject: 'Kee Pup Subscription Update: Auto-Renewal Cancelled',
+        heading: 'Your subscription cancellation is confirmed',
+        body: 'We have cancelled auto-renewal on your Kee Pup Pro plan. You can still use your active benefits until the end of your current period, or re-activate anytime in Settings.',
+      });
+    }
   };
 
   const handleToggleFavoriteMessage = async (messageId: string) => {
@@ -988,14 +1102,105 @@ function KeePupShell() {
               <PWAInstallButton compact />
             </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveSection('occasions')}
-              aria-label="Upcoming reminders"
-              className="md:hidden p-2 rounded-xl border border-slate-200 dark:border-teal-500/20 bg-white dark:bg-[#09181d] text-slate-600 dark:text-slate-300 cursor-pointer"
-            >
-              <Bell className="w-4 h-4" />
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label="Notifications & Support Replies"
+                className="relative p-2 rounded-xl border border-slate-200 dark:border-teal-500/20 bg-white dark:bg-[#09181d] text-slate-600 dark:text-slate-300 hover:border-teal-500/50 transition-colors cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadSupportCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-teal-500 text-slate-950 text-[10px] font-bold flex items-center justify-center shadow">
+                    {unreadSupportCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-slate-200 dark:border-teal-500/25 bg-white dark:bg-[#07151a] shadow-2xl p-3.5 z-50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Notifications &amp; Support
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {supportTickets.filter((t) => Boolean(t.adminReply)).length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+                        Support Replies
+                      </p>
+                      {supportTickets
+                        .filter((t) => Boolean(t.adminReply))
+                        .slice(0, 4)
+                        .map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={async () => {
+                              setNotifOpen(false);
+                              if (!t.userReadReply) {
+                                await markSupportTicketRead(t.id);
+                                await refreshSupportTickets();
+                              }
+                              setActiveSection('settings');
+                              setFocusSupport(true);
+                            }}
+                            className={`w-full text-left rounded-xl p-2.5 border transition-colors cursor-pointer ${
+                              !t.userReadReply
+                                ? 'bg-teal-500/10 border-teal-500/35'
+                                : 'bg-slate-50 dark:bg-[#09181d] border-slate-200/70 dark:border-teal-500/15'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                {t.subject}
+                              </span>
+                              {!t.userReadReply && (
+                                <span className="w-2 h-2 rounded-full bg-teal-400 shrink-0" />
+                              )}
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                              {t.adminReply}
+                            </p>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+
+                  <div className="pt-1 border-t border-slate-200/70 dark:border-teal-500/15 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        setActiveSection('occasions');
+                      }}
+                      className="text-xs font-medium text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                    >
+                      View Occasions ({occasions.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        setActiveSection('settings');
+                        setFocusSupport(true);
+                      }}
+                      className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                    >
+                      Ask Support
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -1173,6 +1378,10 @@ function KeePupShell() {
                 setCapabilities((prev) => ({ ...prev, subscribedDevicesCount: count }))
               }
               onReplayWalkthrough={() => setWalkthroughOpen(true)}
+              supportTickets={supportTickets}
+              onSupportTicketsUpdated={refreshSupportTickets}
+              focusSupport={focusSupport}
+              onClearFocusSupport={() => setFocusSupport(false)}
             />
           )}
         </main>
