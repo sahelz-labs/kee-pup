@@ -544,6 +544,50 @@ function getDaysUntilMonthDay(monthDay: string): number {
   return Math.round((next - todayMidnight) / (24 * 60 * 60 * 1000));
 }
 
+const subscriptionStatusCache = new Map<string, { active: boolean; checkedAt: number }>();
+
+async function isUserSubscriptionActive(uid: string): Promise<boolean> {
+  if (!adminDb || !uid) return true;
+  const cached = subscriptionStatusCache.get(uid);
+  if (cached && Date.now() - cached.checkedAt < 30_000) {
+    return cached.active;
+  }
+  try {
+    const snap = await adminDb.collection('subscriptions').doc(uid).get();
+    if (!snap.exists) {
+      subscriptionStatusCache.set(uid, { active: true, checkedAt: Date.now() });
+      return true;
+    }
+    const data = snap.data() as { status?: string; expiresAtIso?: string };
+    const expiresAtMs = data.expiresAtIso ? new Date(data.expiresAtIso).getTime() : 0;
+    const notExpired = Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
+    const active =
+      (data.status === 'active' || data.status === 'trialing' || data.status === 'cancelled') &&
+      notExpired;
+    subscriptionStatusCache.set(uid, { active, checkedAt: Date.now() });
+    return active;
+  } catch {
+    return true;
+  }
+}
+
+async function requireActiveSubscription(req: AuthedRequest, res: Response, next: NextFunction) {
+  const uid = req.authUser?.uid;
+  if (!uid) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const active = await isUserSubscriptionActive(uid);
+  if (!active) {
+    res.status(402).json({
+      error: 'Your trial or subscription has expired. Upgrade in Settings → Subscription to continue.',
+      code: 'SUBSCRIPTION_EXPIRED',
+    });
+    return;
+  }
+  next();
+}
+
 async function processDueOccasionRemindersLoop() {
   const todayIso = new Date().toISOString().slice(0, 10);
   let changed = false;
@@ -551,6 +595,7 @@ async function processDueOccasionRemindersLoop() {
     const rec = occasionRemindersStore[key];
     if (!rec) continue;
     if (rec.lastNotifiedDateIso === todayIso) continue;
+    if (!(await isUserSubscriptionActive(rec.ownerId))) continue;
     const daysUntil = getDaysUntilMonthDay(rec.monthDay);
     if (daysUntil <= rec.reminderDaysBefore) {
       const subs = pushSubsStore[rec.ownerId] || [];
@@ -739,6 +784,14 @@ async function processDueTriggersLoop() {
     for (const id of Object.keys(triggerStore)) {
       const rec = triggerStore[id];
       if (rec && rec.isActive && rec.status === 'scheduled' && rec.scheduledUtcMs <= now) {
+        if (!(await isUserSubscriptionActive(rec.ownerId))) {
+          rec.status = 'failed';
+          rec.isActive = false;
+          rec.lastAttemptAtIso = new Date(now).toISOString();
+          rec.deliveryNote = 'Skipped: your trial or subscription has expired.';
+          changed = true;
+          continue;
+        }
         await dispatchDueTrigger(rec);
         const postStatus = rec.status as ServerTriggerRecord['status'];
         void sendPushToUser(rec.ownerId, {
@@ -1079,8 +1132,8 @@ async function startServer() {
     }
   });
 
-  // Every AI endpoint is billable, so it requires a signed-in user and is rate limited.
-  app.use('/api/ai', requireFirebaseUser, aiRateLimit);
+  // Every AI endpoint is billable, so it requires a signed-in user, active subscription/trial, and is rate limited.
+  app.use('/api/ai', requireFirebaseUser, requireActiveSubscription, aiRateLimit);
 
   app.delete('/api/account', requireFirebaseUser, async (req: AuthedRequest, res) => {
     if (!adminDb || !adminApp) {
@@ -1213,7 +1266,11 @@ async function startServer() {
     });
   });
 
-  app.post('/api/notifications/sync-occasions', requireFirebaseUser, async (req: AuthedRequest, res) => {
+  app.post(
+    '/api/notifications/sync-occasions',
+    requireFirebaseUser,
+    requireActiveSubscription,
+    async (req: AuthedRequest, res) => {
     const uid = req.authUser!.uid;
     const occasions = Array.isArray(req.body?.occasions)
       ? (req.body.occasions as {
@@ -1255,7 +1312,7 @@ async function startServer() {
     res.json({ synced: incomingIds.size });
   });
 
-  app.post('/api/triggers/sync', requireFirebaseUser, async (req: AuthedRequest, res) => {
+  app.post('/api/triggers/sync', requireFirebaseUser, requireActiveSubscription, async (req: AuthedRequest, res) => {
     try {
       const uid = req.authUser!.uid;
       const { triggers = [], webhookUrl = '' } = req.body as {
