@@ -1387,6 +1387,81 @@ const AdminPage: React.FC = () => {
             <div className="glass-card rounded-2xl p-5 space-y-4">
               <div>
                 <h3 className="font-display text-sm font-bold">
+                  Android App Distribution (.apk Direct Download)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Upload an .apk file or paste your Expo / GitHub Release .apk link so visitors can
+                  download the Android app directly from your Landing Page before Play Store approval.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                <label className="block md:col-span-2">
+                  <span className="text-slate-500">Direct APK Download URL (Expo or /download/keepup.apk)</span>
+                  <input
+                    type="text"
+                    value={configDraft.androidApkUrl || ''}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, androidApkUrl: e.target.value })
+                    }
+                    placeholder="https://expo.dev/artifacts/eas/...apk or /download/keepup.apk"
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-slate-500">APK Version Label</span>
+                  <input
+                    type="text"
+                    value={configDraft.androidApkVersion || 'v1.0.0'}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, androidApkVersion: e.target.value })
+                    }
+                    placeholder="v1.0.0"
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+              </div>
+              {adminMe.role === 'super_admin' && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-teal-600/15 border border-teal-500/40 text-teal-700 dark:text-teal-300 text-xs font-semibold cursor-pointer hover:bg-teal-600/25">
+                    <span>Upload .apk File to Server</span>
+                    <input
+                      type="file"
+                      accept=".apk,application/vnd.android.package-archive"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setBusy(true);
+                        try {
+                          const res = await adminApi.uploadApk(
+                            file,
+                            configDraft.androidApkVersion || 'v1.0.0',
+                          );
+                          setConfigDraft({
+                            ...configDraft,
+                            androidApkUrl: res.androidApkUrl || '/download/keepup.apk',
+                            androidApkVersion: res.androidApkVersion || 'v1.0.0',
+                          });
+                          showToast('ok', `Uploaded ${file.name} — now live on Landing Page!`);
+                        } catch (err) {
+                          showToast('err', err instanceof Error ? err.message : 'APK upload failed');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    />
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    Tip: Paste a permanent Expo / GitHub Release .apk URL above for zero-downtime persistence across server restarts.
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="glass-card rounded-2xl p-5 space-y-4">
+              <div>
+                <h3 className="font-display text-sm font-bold">
                   Free Tier Limits &amp; Conversion Controls
                 </h3>
                 <p className="text-xs text-slate-500">

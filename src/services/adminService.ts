@@ -28,6 +28,8 @@ export interface PublicBillingConfig {
   monthlyPoints: string[];
   annualPoints: string[];
   googlePlayUrl: string;
+  androidApkUrl?: string;
+  androidApkVersion?: string;
   maintenanceBanner: string;
   aiRateLimitPerMinute: number;
   freeLimits?: FreeTierLimits;
@@ -260,4 +262,24 @@ export const adminApi = {
     adminFetch<{ ok: boolean }>(`/api/admin/promos/${encodeURIComponent(code)}`, {
       method: 'DELETE',
     }),
+  uploadApk: async (file: File, version: string) => {
+    const token = await auth.currentUser?.getIdToken();
+    const res = await fetch('/api/admin/upload-apk', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'x-apk-version': version || 'v1.0.0',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: file,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      androidApkUrl?: string;
+      androidApkVersion?: string;
+      error?: string;
+    };
+    if (!res.ok) throw new Error(data.error || `APK upload failed (${res.status})`);
+    return data;
+  },
 };

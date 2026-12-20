@@ -224,6 +224,7 @@ function KeePupMobile() {
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
 
   // Workspace state
@@ -343,6 +344,13 @@ function KeePupMobile() {
   };
 
   const handleAuth = async () => {
+    if (!acceptedLegal) {
+      Alert.alert(
+        'Accept Privacy & Terms',
+        'Please review and accept our Privacy Policy and Terms of Service before continuing.',
+      );
+      return;
+    }
     if (!email.trim() || password.length < 6) {
       Alert.alert('Check Details', 'Enter a valid email and a password of at least 6 characters.');
       return;
@@ -736,6 +744,43 @@ function KeePupMobile() {
             secureTextEntry
             style={[styles.input, { backgroundColor: palette.inputBg, borderColor: palette.cardBorder, color: palette.text }]}
           />
+          <TouchableOpacity
+            onPress={() => setAcceptedLegal(!acceptedLegal)}
+            style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 4 }}
+          >
+            <View
+              style={{
+                width: 20,
+                height: 20,
+                borderRadius: 6,
+                borderWidth: 2,
+                borderColor: acceptedLegal ? palette.teal : palette.cardBorder,
+                backgroundColor: acceptedLegal ? palette.teal : 'transparent',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginTop: 1,
+              }}
+            >
+              {acceptedLegal ? <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>✓</Text> : null}
+            </View>
+            <Text style={{ flex: 1, color: palette.textMuted, fontSize: 12, lineHeight: 18 }}>
+              I accept the{' '}
+              <Text
+                onPress={() => void WebBrowser.openBrowserAsync('https://kee-pup.up.railway.app/privacy')}
+                style={{ color: palette.tealText, fontWeight: '700', textDecorationLine: 'underline' }}
+              >
+                Privacy Policy
+              </Text>{' '}
+              and{' '}
+              <Text
+                onPress={() => void WebBrowser.openBrowserAsync('https://kee-pup.up.railway.app/terms')}
+                style={{ color: palette.tealText, fontWeight: '700', textDecorationLine: 'underline' }}
+              >
+                Terms of Service
+              </Text>
+              .
+            </Text>
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={handleAuth}
             disabled={authBusy}

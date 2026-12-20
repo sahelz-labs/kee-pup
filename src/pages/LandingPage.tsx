@@ -269,6 +269,8 @@ const LandingPage: React.FC = () => {
 
   const demo = WORKSPACE_MODES[activeDemoMode];
   const effectiveGooglePlayUrl = liveConfig?.googlePlayUrl?.trim() || GOOGLE_PLAY_URL;
+  const effectiveApkUrl = liveConfig?.androidApkUrl?.trim() || '';
+  const effectiveApkVersion = liveConfig?.androidApkVersion?.trim() || 'v1.0.0';
   const effectivePlans = liveConfig
     ? [
         {
@@ -504,6 +506,17 @@ const LandingPage: React.FC = () => {
                 >
                   <Smartphone className="w-4 h-4 text-teal-700 dark:text-teal-400" />
                   <span>Get it on Google Play</span>
+                </a>
+              ) : effectiveApkUrl ? (
+                <a
+                  href={effectiveApkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 border border-teal-600/40 dark:border-teal-500/40 bg-white dark:bg-slate-900 text-sm font-semibold rounded-xl hover:border-teal-600 transition-colors"
+                >
+                  <Smartphone className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                  <span>Download Android App (.apk · {effectiveApkVersion})</span>
                 </a>
               ) : (
                 <button

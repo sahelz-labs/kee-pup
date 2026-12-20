@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { Express, NextFunction, Request, Response } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import type { App as AdminApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import {
@@ -55,6 +55,8 @@ export interface BillingConfig {
   monthlyPoints: string[];
   annualPoints: string[];
   googlePlayUrl: string;
+  androidApkUrl: string;
+  androidApkVersion: string;
   maintenanceBanner: string;
   aiRateLimitPerMinute: number;
   freeLimits: FreeTierLimits;
@@ -103,6 +105,8 @@ export const DEFAULT_BILLING_CONFIG: BillingConfig = {
     'Supports ongoing AI & push infrastructure',
   ],
   googlePlayUrl: '',
+  androidApkUrl: '',
+  androidApkVersion: 'v1.0.0',
   maintenanceBanner: '',
   aiRateLimitPerMinute: 30,
   freeLimits: DEFAULT_FREE_LIMITS,
@@ -1667,6 +1671,8 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           ? body.annualPoints.map(String).slice(0, 8)
           : current.annualPoints,
         googlePlayUrl: String(body.googlePlayUrl ?? current.googlePlayUrl).slice(0, 300),
+        androidApkUrl: String(body.androidApkUrl ?? current.androidApkUrl ?? '').slice(0, 500),
+        androidApkVersion: String(body.androidApkVersion ?? current.androidApkVersion ?? 'v1.0.0').slice(0, 32),
         maintenanceBanner: String(body.maintenanceBanner ?? current.maintenanceBanner).slice(0, 300),
         aiRateLimitPerMinute: Math.max(
           5,
@@ -2014,5 +2020,69 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
         error: err instanceof Error ? err.message : 'Unable to redeem promo code.',
       });
     }
+  });
+
+  // --- Direct Android APK Upload & Download (Pre-Play Store Distribution) ---
+  const APK_STORAGE_PATH = path.resolve(os.tmpdir(), 'keepup-android-latest.apk');
+
+  app.post(
+    '/api/admin/upload-apk',
+    requireAdmin,
+    requireSuperAdmin,
+    express.raw({
+      type: ['application/vnd.android.package-archive', 'application/octet-stream'],
+      limit: '120mb',
+    }),
+    async (req: AdminRequest, res) => {
+      try {
+        const buf = req.body;
+        if (!Buffer.isBuffer(buf) || buf.length < 1024) {
+          res.status(400).json({ error: 'Upload a valid Android .apk binary file.' });
+          return;
+        }
+        fs.writeFileSync(APK_STORAGE_PATH, buf);
+        const version = String(req.headers['x-apk-version'] || 'v1.0.0').slice(0, 32);
+        const current = await getBillingConfig(adminDb);
+        const next: BillingConfig = {
+          ...current,
+          androidApkUrl: '/download/keepup.apk',
+          androidApkVersion: version,
+          updatedAtIso: new Date().toISOString(),
+          updatedBy: req.adminUser!.email,
+        };
+        await saveBillingConfig(adminDb, next);
+        await logAdminAudit(
+          req.adminUser!,
+          'apk.upload',
+          '/download/keepup.apk',
+          `Uploaded APK (${(buf.length / (1024 * 1024)).toFixed(1)} MB, ${version})`,
+        );
+        res.json({
+          ok: true,
+          androidApkUrl: next.androidApkUrl,
+          androidApkVersion: next.androidApkVersion,
+          sizeBytes: buf.length,
+        });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Unable to save APK upload.',
+        });
+      }
+    },
+  );
+
+  app.get('/download/keepup.apk', async (_req, res) => {
+    if (fs.existsSync(APK_STORAGE_PATH)) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="KeePup-Android.apk"');
+      res.sendFile(APK_STORAGE_PATH);
+      return;
+    }
+    const cfg = await getBillingConfig(adminDb);
+    if (cfg.androidApkUrl && cfg.androidApkUrl !== '/download/keepup.apk') {
+      res.redirect(cfg.androidApkUrl);
+      return;
+    }
+    res.status(404).send('No Android APK has been uploaded yet.');
   });
 }

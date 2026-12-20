@@ -91,7 +91,8 @@ const PrivacyContent: React.FC = () => (
     <Section id="collect" num="02" title="Information we collect">
       <p>
         <strong className="text-slate-900 dark:text-slate-100">Account details:</strong> your
-        name, email address, and profile photo provided through Google Sign-In.
+        name, email address, and profile photo provided through Google Sign-In or email/password
+        registration.
       </p>
       <p>
         <strong className="text-slate-900 dark:text-slate-100">Workspace content:</strong> contacts
@@ -99,19 +100,32 @@ const PrivacyContent: React.FC = () => (
         notes, drafted or scheduled messages, and notification preferences.
       </p>
       <p>
+        <strong className="text-slate-900 dark:text-slate-100">Phone Contacts &amp; Imports (optional):</strong>{' '}
+        on Android, if you choose “Import Phone Contacts”, we read selected names, phone numbers,
+        emails, and birthdays from your device strictly to add them to your workspace. On web, you
+        may also upload CSV or vCard (.vcf) files.
+      </p>
+      <p>
         <strong className="text-slate-900 dark:text-slate-100">Optional camera &amp; voice inputs:</strong>{' '}
         photos of contact lists and voice notes you choose to scan or record, processed solely to
         extract contacts, transcribe notes, or generate voice briefings.
       </p>
       <p>
-        <strong className="text-slate-900 dark:text-slate-100">Push &amp; device tokens:</strong>{' '}
-        a push subscription token for each browser or Android device where you enable out-of-app
-        reminders.
+        <strong className="text-slate-900 dark:text-slate-100">Push tokens &amp; usage telemetry:</strong>{' '}
+        a push subscription token for devices where you enable reminders, plus basic session and
+        page-visit telemetry (visited path, device/browser type, approximate country, and session ID)
+        used for reliability and security.
+      </p>
+      <p>
+        <strong className="text-slate-900 dark:text-slate-100">Transactional emails:</strong> we
+        use Resend to send account activity emails (new contact confirmations, trial &amp; billing
+        receipts, and any scheduled email wishes you configure).
       </p>
       <p>
         <strong className="text-slate-900 dark:text-slate-100">Billing metadata:</strong> web
-        subscriptions are processed by Flutterwave and Android subscriptions by Google Play.{' '}
-        {COMPANY_NAME} does not store full payment card numbers or CVCs.
+        payments and card-verified trials are processed by Flutterwave (including tokenized card
+        references for auto-renewal) and Android payments by Google Play. {COMPANY_NAME} never
+        stores full payment card numbers or CVCs.
       </p>
     </Section>
 
@@ -193,10 +207,11 @@ const TermsContent: React.FC = () => (
 
     <Section id="billing" num="03" title="Trials, subscriptions & cancellation">
       <p>
-        New accounts receive a 30-day free trial with no card required. Paid plans (Monthly at
-        $1.50/month or Annual at $12.00/year) are billed via Flutterwave (web) or Google Play
-        (Android) and renew according to your chosen setting. You can cancel anytime in Settings and
-        keep access until the end of your current billing cycle.
+        New accounts start on our Free tier with limited contacts and daily AI calls. Starting a
+        7-day Pro Trial (or the currently published trial period) requires adding a valid payment
+        card via Flutterwave (including a $0.50 verification check); if you do not cancel before the
+        trial ends, your selected Monthly or Annual plan is charged automatically. You can cancel
+        anytime in Settings and keep access until the end of your current billing cycle.
       </p>
     </Section>
 
