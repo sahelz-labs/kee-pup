@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   collection,
   deleteDoc,
@@ -42,10 +43,38 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   return data;
 }
 
+export async function saveOfflineCache(uid: string, payload: unknown): Promise<void> {
+  try {
+    await AsyncStorage.setItem(`@keepup_cache_${uid}`, JSON.stringify(payload));
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function loadOfflineCache<T>(uid: string): Promise<T | null> {
+  try {
+    const raw = await AsyncStorage.getItem(`@keepup_cache_${uid}`);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchPublicConfig() {
-  const res = await fetch(`${API_BASE_URL}/api/config/public`);
-  if (!res.ok) return null;
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/config/public`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    await AsyncStorage.setItem('@keepup_public_config', JSON.stringify(data)).catch(() => undefined);
+    return data;
+  } catch {
+    try {
+      const cached = await AsyncStorage.getItem('@keepup_public_config');
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  }
 }
 
 export async function ensureUserProfile(

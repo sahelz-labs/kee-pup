@@ -2,6 +2,17 @@ import { auth } from '../firebase';
 
 export type AdminRole = 'super_admin' | 'admin' | 'support';
 
+export interface FreeTierLimits {
+  maxContacts: number;
+  maxAiCallsPerDay: number;
+  maxTemplates: number;
+  allowWhatsAppHandoff: boolean;
+  allowCsvExport: boolean;
+  allowAutoTriggers: boolean;
+  allowVoiceBriefing: boolean;
+  allowCameraScan: boolean;
+}
+
 export interface PublicBillingConfig {
   currency: 'USD';
   trialDays: number;
@@ -19,6 +30,7 @@ export interface PublicBillingConfig {
   googlePlayUrl: string;
   maintenanceBanner: string;
   aiRateLimitPerMinute: number;
+  freeLimits?: FreeTierLimits;
   updatedAtIso: string;
   updatedBy: string;
 }

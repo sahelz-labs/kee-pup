@@ -29,6 +29,17 @@ export interface AdminRequest extends Request {
   };
 }
 
+export interface FreeTierLimits {
+  maxContacts: number;
+  maxAiCallsPerDay: number;
+  maxTemplates: number;
+  allowWhatsAppHandoff: boolean;
+  allowCsvExport: boolean;
+  allowAutoTriggers: boolean;
+  allowVoiceBriefing: boolean;
+  allowCameraScan: boolean;
+}
+
 export interface BillingConfig {
   currency: 'USD';
   trialDays: number;
@@ -46,9 +57,21 @@ export interface BillingConfig {
   googlePlayUrl: string;
   maintenanceBanner: string;
   aiRateLimitPerMinute: number;
+  freeLimits: FreeTierLimits;
   updatedAtIso: string;
   updatedBy: string;
 }
+
+export const DEFAULT_FREE_LIMITS: FreeTierLimits = {
+  maxContacts: 5,
+  maxAiCallsPerDay: 3,
+  maxTemplates: 10,
+  allowWhatsAppHandoff: false,
+  allowCsvExport: false,
+  allowAutoTriggers: false,
+  allowVoiceBriefing: false,
+  allowCameraScan: false,
+};
 
 export const DEFAULT_BILLING_CONFIG: BillingConfig = {
   currency: 'USD',
@@ -82,6 +105,7 @@ export const DEFAULT_BILLING_CONFIG: BillingConfig = {
   googlePlayUrl: '',
   maintenanceBanner: '',
   aiRateLimitPerMinute: 30,
+  freeLimits: DEFAULT_FREE_LIMITS,
   updatedAtIso: new Date().toISOString(),
   updatedBy: 'system',
 };
@@ -1648,6 +1672,35 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           5,
           Math.min(500, Number(body.aiRateLimitPerMinute ?? current.aiRateLimitPerMinute)),
         ),
+        freeLimits: {
+          maxContacts: Math.max(
+            1,
+            Math.min(1000, Math.round(Number(body.freeLimits?.maxContacts ?? current.freeLimits?.maxContacts ?? 5))),
+          ),
+          maxAiCallsPerDay: Math.max(
+            0,
+            Math.min(500, Math.round(Number(body.freeLimits?.maxAiCallsPerDay ?? current.freeLimits?.maxAiCallsPerDay ?? 3))),
+          ),
+          maxTemplates: Math.max(
+            1,
+            Math.min(120, Math.round(Number(body.freeLimits?.maxTemplates ?? current.freeLimits?.maxTemplates ?? 10))),
+          ),
+          allowWhatsAppHandoff: Boolean(
+            body.freeLimits?.allowWhatsAppHandoff ?? current.freeLimits?.allowWhatsAppHandoff ?? false,
+          ),
+          allowCsvExport: Boolean(
+            body.freeLimits?.allowCsvExport ?? current.freeLimits?.allowCsvExport ?? false,
+          ),
+          allowAutoTriggers: Boolean(
+            body.freeLimits?.allowAutoTriggers ?? current.freeLimits?.allowAutoTriggers ?? false,
+          ),
+          allowVoiceBriefing: Boolean(
+            body.freeLimits?.allowVoiceBriefing ?? current.freeLimits?.allowVoiceBriefing ?? false,
+          ),
+          allowCameraScan: Boolean(
+            body.freeLimits?.allowCameraScan ?? current.freeLimits?.allowCameraScan ?? false,
+          ),
+        },
         updatedAtIso: new Date().toISOString(),
         updatedBy: req.adminUser!.email,
       };

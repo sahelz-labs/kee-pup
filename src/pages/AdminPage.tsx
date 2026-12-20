@@ -1384,6 +1384,133 @@ const AdminPage: React.FC = () => {
               </label>
             </div>
 
+            <div className="glass-card rounded-2xl p-5 space-y-4">
+              <div>
+                <h3 className="font-display text-sm font-bold">
+                  Free Tier Limits &amp; Conversion Controls
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Control exactly what Free users can access so they upgrade to your 7-Day Pro Trial or Paid plans.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <label className="block">
+                  <span className="text-slate-500">Max Free Contacts</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={configDraft.freeLimits?.maxContacts ?? 5}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        freeLimits: {
+                          maxContacts: Number(e.target.value),
+                          maxAiCallsPerDay: configDraft.freeLimits?.maxAiCallsPerDay ?? 3,
+                          maxTemplates: configDraft.freeLimits?.maxTemplates ?? 10,
+                          allowWhatsAppHandoff: configDraft.freeLimits?.allowWhatsAppHandoff ?? false,
+                          allowCsvExport: configDraft.freeLimits?.allowCsvExport ?? false,
+                          allowAutoTriggers: configDraft.freeLimits?.allowAutoTriggers ?? false,
+                          allowVoiceBriefing: configDraft.freeLimits?.allowVoiceBriefing ?? false,
+                          allowCameraScan: configDraft.freeLimits?.allowCameraScan ?? false,
+                        },
+                      })
+                    }
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-slate-500">Free AI Calls / Day</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    value={configDraft.freeLimits?.maxAiCallsPerDay ?? 3}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        freeLimits: {
+                          maxContacts: configDraft.freeLimits?.maxContacts ?? 5,
+                          maxAiCallsPerDay: Number(e.target.value),
+                          maxTemplates: configDraft.freeLimits?.maxTemplates ?? 10,
+                          allowWhatsAppHandoff: configDraft.freeLimits?.allowWhatsAppHandoff ?? false,
+                          allowCsvExport: configDraft.freeLimits?.allowCsvExport ?? false,
+                          allowAutoTriggers: configDraft.freeLimits?.allowAutoTriggers ?? false,
+                          allowVoiceBriefing: configDraft.freeLimits?.allowVoiceBriefing ?? false,
+                          allowCameraScan: configDraft.freeLimits?.allowCameraScan ?? false,
+                        },
+                      })
+                    }
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-slate-500">Free Templates (of 120)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={configDraft.freeLimits?.maxTemplates ?? 10}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        freeLimits: {
+                          maxContacts: configDraft.freeLimits?.maxContacts ?? 5,
+                          maxAiCallsPerDay: configDraft.freeLimits?.maxAiCallsPerDay ?? 3,
+                          maxTemplates: Number(e.target.value),
+                          allowWhatsAppHandoff: configDraft.freeLimits?.allowWhatsAppHandoff ?? false,
+                          allowCsvExport: configDraft.freeLimits?.allowCsvExport ?? false,
+                          allowAutoTriggers: configDraft.freeLimits?.allowAutoTriggers ?? false,
+                          allowVoiceBriefing: configDraft.freeLimits?.allowVoiceBriefing ?? false,
+                          allowCameraScan: configDraft.freeLimits?.allowCameraScan ?? false,
+                        },
+                      })
+                    }
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs pt-2">
+                {(
+                  [
+                    ['allowWhatsAppHandoff', 'WhatsApp / SMS Handoff'],
+                    ['allowCsvExport', 'CSV / .vcf Export'],
+                    ['allowAutoTriggers', 'Auto-Triggers'],
+                    ['allowVoiceBriefing', 'Voice Briefings'],
+                    ['allowCameraScan', 'AI Camera Scan'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label
+                    key={key}
+                    className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-100/70 dark:bg-white/5 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(configDraft.freeLimits?.[key])}
+                      onChange={(e) =>
+                        setConfigDraft({
+                          ...configDraft,
+                          freeLimits: {
+                            maxContacts: configDraft.freeLimits?.maxContacts ?? 5,
+                            maxAiCallsPerDay: configDraft.freeLimits?.maxAiCallsPerDay ?? 3,
+                            maxTemplates: configDraft.freeLimits?.maxTemplates ?? 10,
+                            allowWhatsAppHandoff: configDraft.freeLimits?.allowWhatsAppHandoff ?? false,
+                            allowCsvExport: configDraft.freeLimits?.allowCsvExport ?? false,
+                            allowAutoTriggers: configDraft.freeLimits?.allowAutoTriggers ?? false,
+                            allowVoiceBriefing: configDraft.freeLimits?.allowVoiceBriefing ?? false,
+                            allowCameraScan: configDraft.freeLimits?.allowCameraScan ?? false,
+                            [key]: e.target.checked,
+                          },
+                        })
+                      }
+                      className="accent-teal-600"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
             <div className="flex items-center justify-between">
               <p className="text-xs text-slate-500">
                 Last updated {fmtDate(config?.updatedAtIso)} by {config?.updatedBy || 'system'}

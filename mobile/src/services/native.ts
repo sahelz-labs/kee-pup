@@ -46,6 +46,46 @@ export async function scheduleLocalReminder(title: string, body: string, seconds
   return true;
 }
 
+export async function scheduleOfflineOccasionReminders(
+  occasions: Array<{ id: string; title: string; monthDay: string; reminderDaysBefore?: number }>,
+): Promise<number> {
+  const granted = await requestAndroidNotificationPermission();
+  if (!granted) return 0;
+  await Notifications.cancelAllScheduledNotificationsAsync().catch(() => undefined);
+  const now = new Date();
+  let scheduled = 0;
+  for (const occ of occasions.slice(0, 40)) {
+    const [mmStr, ddStr] = (occ.monthDay || '').split('-');
+    const mm = Number(mmStr);
+    const dd = Number(ddStr);
+    if (!mm || !dd) continue;
+    const lead = occ.reminderDaysBefore ?? 2;
+    let target = new Date(now.getFullYear(), mm - 1, dd, 9, 0, 0);
+    target = new Date(target.getTime() - lead * 86_400_000);
+    if (target.getTime() <= now.getTime()) {
+      target = new Date(now.getFullYear() + 1, mm - 1, dd, 9, 0, 0);
+      target = new Date(target.getTime() - lead * 86_400_000);
+    }
+    const diffSec = Math.round((target.getTime() - now.getTime()) / 1000);
+    if (diffSec > 10 && diffSec < 366 * 86_400) {
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: `Kee Pup Reminder: ${occ.title}`,
+          body: `Coming up on ${occ.monthDay} — tap to send a thoughtful wish.`,
+          sound: true,
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+          seconds: diffSec,
+          channelId: 'keepup-reminders',
+        },
+      }).catch(() => undefined);
+      scheduled += 1;
+    }
+  }
+  return scheduled;
+}
+
 export async function importPhoneContacts(limit = 50): Promise<
   Array<{
     name: string;

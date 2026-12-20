@@ -16,7 +16,11 @@ import {
   type Query,
   type QueryDocumentSnapshot,
 } from 'firebase-admin/firestore';
-import { registerAdminAndBillingRoutes } from './server/adminAndBilling.ts';
+import {
+  DEFAULT_FREE_LIMITS,
+  getBillingConfig,
+  registerAdminAndBillingRoutes,
+} from './server/adminAndBilling.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -576,6 +580,8 @@ async function isUserSubscriptionActive(uid: string): Promise<boolean> {
   }
 }
 
+const aiDailyUsage = new Map<string, number>();
+
 async function requireActiveSubscription(req: AuthedRequest, res: Response, next: NextFunction) {
   const uid = req.authUser?.uid;
   if (!uid) {
@@ -583,14 +589,61 @@ async function requireActiveSubscription(req: AuthedRequest, res: Response, next
     return;
   }
   const active = await isUserSubscriptionActive(uid);
-  if (!active) {
-    res.status(402).json({
-      error: 'Your trial or subscription has expired. Upgrade in Settings → Subscription to continue.',
-      code: 'SUBSCRIPTION_EXPIRED',
-    });
+  if (active) {
+    next();
     return;
   }
-  next();
+
+  const cfg = await getBillingConfig(adminDb);
+  const limits = cfg.freeLimits || DEFAULT_FREE_LIMITS;
+
+  // Trigger sync check
+  if (req.originalUrl.startsWith('/api/triggers/sync')) {
+    if (!limits.allowAutoTriggers) {
+      res.status(402).json({
+        error: 'Automated background triggers require Pro. Start your Pro Trial or upgrade in Settings → Subscription.',
+        code: 'SUBSCRIPTION_EXPIRED',
+      });
+      return;
+    }
+    next();
+    return;
+  }
+
+  // AI endpoint-specific checks for Free users
+  if (req.originalUrl.startsWith('/api/ai')) {
+    if (req.path === '/voice-briefing' && !limits.allowVoiceBriefing) {
+      res.status(402).json({
+        error: 'Voice Briefings require Pro. Start your Pro Trial or upgrade for $1.50/mo.',
+        code: 'PRO_FEATURE_LOCKED',
+      });
+      return;
+    }
+    if (req.path === '/scan-contacts-image' && !limits.allowCameraScan) {
+      res.status(402).json({
+        error: 'AI Camera Scanner requires Pro. Start your Pro Trial or upgrade for $1.50/mo.',
+        code: 'PRO_FEATURE_LOCKED',
+      });
+      return;
+    }
+    const dayKey = `${uid}_${new Date().toISOString().slice(0, 10)}`;
+    const used = aiDailyUsage.get(dayKey) || 0;
+    if (used >= limits.maxAiCallsPerDay) {
+      res.status(402).json({
+        error: `Free daily AI limit (${limits.maxAiCallsPerDay}/day) reached. Upgrade to Pro for unlimited AI!`,
+        code: 'FREE_AI_LIMIT_REACHED',
+      });
+      return;
+    }
+    aiDailyUsage.set(dayKey, used + 1);
+    next();
+    return;
+  }
+
+  res.status(402).json({
+    error: 'This feature requires Pro. Upgrade in Settings → Subscription to continue.',
+    code: 'SUBSCRIPTION_EXPIRED',
+  });
 }
 
 async function processDueOccasionRemindersLoop() {

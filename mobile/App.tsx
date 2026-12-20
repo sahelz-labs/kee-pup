@@ -55,9 +55,12 @@ import {
   apiPost,
   ensureFreeTrial,
   ensureUserProfile,
+  fetchPublicConfig,
+  loadOfflineCache,
   loadWorkspace,
   removeContact,
   saveBusinessContact,
+  saveOfflineCache,
   savePersonalContact,
 } from './src/services/api';
 import {
@@ -66,6 +69,7 @@ import {
   pickImageForScanner,
   playBase64Audio,
   scheduleLocalReminder,
+  scheduleOfflineOccasionReminders,
 } from './src/services/native';
 import { useAuroraTheme } from './src/theme';
 import type {
@@ -182,6 +186,19 @@ function KeePupMobile() {
   const [authReady, setAuthReady] = useState(false);
   const [onboarded, setOnboarded] = useState<boolean | null>(null);
   const [briefingBusy, setBriefingBusy] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [publicConfig, setPublicConfig] = useState<{
+    trialDays?: number;
+    monthlyPriceUsd?: number;
+    annualPriceUsd?: number;
+    freeLimits?: {
+      maxContacts?: number;
+      maxAiCallsPerDay?: number;
+      allowWhatsAppHandoff?: boolean;
+      allowVoiceBriefing?: boolean;
+      allowCameraScan?: boolean;
+    };
+  } | null>(null);
 
   const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '';
   const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
@@ -236,20 +253,52 @@ function KeePupMobile() {
   const [promoBusy, setPromoBusy] = useState(false);
 
   const syncAll = useCallback(async (u: User) => {
-    const prof = await ensureUserProfile(
-      u.uid,
-      u.email || '',
-      u.displayName || '',
-      u.photoURL || '',
-    );
-    setProfile(prof);
-    const ws = await loadWorkspace(u.uid);
-    const sub = ws.subscription || (await ensureFreeTrial(u.uid));
-    setSubscription(sub);
-    setPersonalContacts(ws.personalContacts);
-    setBusinessContacts(ws.businessContacts);
-    setOccasions(ws.occasions);
-    if (prof.categoryMode === 'business') setContactScope('business');
+    const cfg = await fetchPublicConfig();
+    if (cfg) setPublicConfig(cfg);
+    try {
+      const prof = await ensureUserProfile(
+        u.uid,
+        u.email || '',
+        u.displayName || '',
+        u.photoURL || '',
+      );
+      setProfile(prof);
+      const ws = await loadWorkspace(u.uid);
+      const sub = ws.subscription || (await ensureFreeTrial(u.uid));
+      setSubscription(sub);
+      setPersonalContacts(ws.personalContacts);
+      setBusinessContacts(ws.businessContacts);
+      setOccasions(ws.occasions);
+      if (prof.categoryMode === 'business') setContactScope('business');
+      setIsOffline(false);
+      await saveOfflineCache(u.uid, {
+        profile: prof,
+        subscription: sub,
+        personalContacts: ws.personalContacts,
+        businessContacts: ws.businessContacts,
+        occasions: ws.occasions,
+      });
+      void scheduleOfflineOccasionReminders(ws.occasions);
+    } catch (err) {
+      const cached = await loadOfflineCache<{
+        profile: UserProfile;
+        subscription: UserSubscription;
+        personalContacts: PersonalContact[];
+        businessContacts: BusinessContact[];
+        occasions: SpecialOccasion[];
+      }>(u.uid);
+      if (cached) {
+        setProfile(cached.profile);
+        setSubscription(cached.subscription);
+        setPersonalContacts(cached.personalContacts || []);
+        setBusinessContacts(cached.businessContacts || []);
+        setOccasions(cached.occasions || []);
+        setIsOffline(true);
+        void scheduleOfflineOccasionReminders(cached.occasions || []);
+      } else {
+        throw err;
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -311,6 +360,27 @@ function KeePupMobile() {
   const handleAddContact = async () => {
     if (!user || !newName.trim()) {
       Alert.alert('Name required', 'Please enter a contact name.');
+      return;
+    }
+    const maxFree = publicConfig?.freeLimits?.maxContacts ?? 5;
+    if (
+      subscription?.plan === 'free' &&
+      personalContacts.length + businessContacts.length >= maxFree
+    ) {
+      Alert.alert(
+        'Free Plan Limit Reached',
+        `Free accounts include up to ${maxFree} contacts. Upgrade to Pro ($${(publicConfig?.monthlyPriceUsd ?? 1.5).toFixed(2)}/mo or ${publicConfig?.trialDays ?? 7}-day trial) for unlimited contacts!`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Upgrade',
+            onPress: () => {
+              setAddOpen(false);
+              setTab('settings');
+            },
+          },
+        ],
+      );
       return;
     }
     setSavingContact(true);
@@ -656,7 +726,7 @@ function KeePupMobile() {
               {authBusy ? 'Please wait...' : isSignUp ? 'Create Account' : 'Sign In'}
             </Text>
           </TouchableOpacity>
-          {(googleAndroidClientId || googleWebClientId) ? (
+          {googleAndroidClientId || googleWebClientId ? (
             <GoogleSignInButton
               androidClientId={googleAndroidClientId}
               webClientId={googleWebClientId}
@@ -664,10 +734,31 @@ function KeePupMobile() {
               cardBorder={palette.cardBorder}
               textColor={palette.text}
             />
-          ) : null}
+          ) : (
+            <TouchableOpacity
+              onPress={() =>
+                Alert.alert(
+                  'Google Sign-In Setup',
+                  'Add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID (from Firebase Console → Auth → Google → Web SDK configuration) in EAS Environment Variables to enable 1-tap Google Sign-In in this APK.',
+                )
+              }
+              style={[
+                styles.primaryBtn,
+                {
+                  backgroundColor: palette.inputBg,
+                  borderWidth: 1,
+                  borderColor: palette.cardBorder,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700' }}>
+                Continue with Google
+              </Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity onPress={() => setIsSignUp(!isSignUp)} style={{ alignItems: 'center', paddingVertical: 6 }}>
             <Text style={{ color: palette.tealText, fontSize: 13, fontWeight: '600' }}>
-              {isSignUp ? 'Already have an account? Sign In' : 'New to Kee Pup? Start 30-Day Trial'}
+              {isSignUp ? 'Already have an account? Sign In' : 'New to Kee Pup? Create Free Account'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -749,6 +840,13 @@ function KeePupMobile() {
         contentContainerStyle={{ padding: 16, paddingBottom: 110, gap: 14 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={palette.teal} />}
       >
+        {isOffline && (
+          <View style={[styles.card, { backgroundColor: palette.tealSoft, borderColor: palette.cardBorder, padding: 10 }]}>
+            <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700', textAlign: 'center' }}>
+              Offline Mode · Cached contacts &amp; local Android reminders active
+            </Text>
+          </View>
+        )}
         {tab === 'home' && (
           <>
             <View style={[styles.card, { backgroundColor: palette.tealSoft, borderColor: palette.cardBorder, padding: 16, gap: 10 }]}>

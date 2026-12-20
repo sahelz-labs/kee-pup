@@ -104,6 +104,9 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
   }, []);
 
   const trialDays = liveConfig?.trialDays ?? 7;
+  const maxFreeContacts = liveConfig?.freeLimits?.maxContacts ?? 5;
+  const maxFreeAiPerDay = liveConfig?.freeLimits?.maxAiCallsPerDay ?? 3;
+  const maxFreeTemplates = liveConfig?.freeLimits?.maxTemplates ?? 10;
   const monthlyPrice = liveConfig?.monthlyPriceUsd ?? 1.5;
   const annualPrice = liveConfig?.annualPriceUsd ?? 12.0;
 
@@ -474,13 +477,16 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Stay on Free forever (up to 10 contacts), or add your card to unlock all AI &amp;
-              automation features free for {trialDays} days.
+              Stay on Free forever (up to {maxFreeContacts} contacts), or add your card to unlock
+              unlimited AI &amp; automation free for {trialDays} days.
             </p>
             <ul className="space-y-2 text-xs text-slate-700 pt-2 border-t border-slate-100">
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>Free: Up to 10 contacts, Calendar &amp; CSV export</span>
+                <span>
+                  Free: {maxFreeContacts} contacts, {maxFreeAiPerDay} AI calls/day &amp;{' '}
+                  {maxFreeTemplates} templates
+                </span>
               </li>
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />

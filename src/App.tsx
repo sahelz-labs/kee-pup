@@ -63,6 +63,7 @@ import {
 } from './services/automationService';
 import { initPwaServiceWorker } from './services/pushService';
 import { trackPageView } from './services/analyticsService';
+import { fetchPublicBillingConfig, type PublicBillingConfig } from './services/adminService';
 import type {
   ActivityLog,
   BusinessContact,
@@ -148,6 +149,7 @@ function KeePupShell() {
   const [markImgFailed, setMarkImgFailed] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [billingConfig, setBillingConfig] = useState<PublicBillingConfig | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('keepup_sidebar_collapsed') === '1';
@@ -265,6 +267,9 @@ function KeePupShell() {
       setAuthError(
         err instanceof Error ? err.message : 'Unable to complete Google sign-in.',
       );
+    });
+    void fetchPublicBillingConfig().then((cfg) => {
+      if (cfg) setBillingConfig(cfg);
     });
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
@@ -550,14 +555,15 @@ function KeePupShell() {
   const handleCreatePersonal = async (
     payload: Parameters<typeof createPersonalContactWithOccasion>[1],
   ) => {
+    const maxFreeContacts = billingConfig?.freeLimits?.maxContacts ?? 5;
     if (
       subscription?.plan === 'free' &&
-      personalContacts.length + businessContacts.length >= 10
+      personalContacts.length + businessContacts.length >= maxFreeContacts
     ) {
       setFocusSubscription(true);
       setActiveSection('settings');
       throw new Error(
-        'Free plan includes up to 10 contacts. Start your Pro Trial or upgrade in Settings → Subscription for unlimited contacts.',
+        `Free plan includes up to ${maxFreeContacts} contacts. Start your Pro Trial or upgrade in Settings → Subscription for unlimited contacts.`,
       );
     }
     const { contact } = await createPersonalContactWithOccasion(user.uid, {
@@ -578,14 +584,15 @@ function KeePupShell() {
   const handleCreateBusiness = async (
     payload: Parameters<typeof createBusinessContactWithOccasion>[1],
   ) => {
+    const maxFreeContacts = billingConfig?.freeLimits?.maxContacts ?? 5;
     if (
       subscription?.plan === 'free' &&
-      personalContacts.length + businessContacts.length >= 10
+      personalContacts.length + businessContacts.length >= maxFreeContacts
     ) {
       setFocusSubscription(true);
       setActiveSection('settings');
       throw new Error(
-        'Free plan includes up to 10 contacts. Start your Pro Trial or upgrade in Settings → Subscription for unlimited contacts.',
+        `Free plan includes up to ${maxFreeContacts} contacts. Start your Pro Trial or upgrade in Settings → Subscription for unlimited contacts.`,
       );
     }
     const { contact } = await createBusinessContactWithOccasion(user.uid, {
