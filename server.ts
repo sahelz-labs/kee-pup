@@ -50,10 +50,31 @@ const firebaseProjectId: string = firebaseWebConfig.projectId;
 // Firebase Admin is used for durable server state (triggers, push subscriptions, VAPID keys)
 // and for account deletion. Provide the service account JSON via FIREBASE_SERVICE_ACCOUNT_JSON.
 const adminApp = (() => {
-  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (!raw) return null;
+  const rawEnv = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!rawEnv) return null;
   try {
-    const serviceAccount = JSON.parse(raw) as { project_id?: string };
+    let jsonText = rawEnv;
+    // Strip accidental surrounding quotes if pasted with them
+    if (
+      (jsonText.startsWith("'") && jsonText.endsWith("'")) ||
+      (jsonText.startsWith('"') && jsonText.endsWith('"'))
+    ) {
+      jsonText = jsonText.slice(1, -1).trim();
+    }
+    // Support base64-encoded service account JSON as well as raw JSON
+    if (!jsonText.startsWith('{')) {
+      const decoded = Buffer.from(jsonText, 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) {
+        jsonText = decoded;
+      }
+    }
+    const serviceAccount = JSON.parse(jsonText) as {
+      project_id?: string;
+      private_key?: string;
+    };
+    if (typeof serviceAccount.private_key === 'string') {
+      serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, '\n');
+    }
     return (
       getApps()[0] ??
       initializeAdminApp({
