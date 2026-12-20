@@ -65,6 +65,7 @@ interface ScheduledTriggersViewProps {
     scheduledUtcMs: number;
     timezoneName: string;
     isActive: boolean;
+    repeatAnnually?: boolean;
   }) => Promise<void>;
   onUpdateTrigger: (
     triggerId: string,
@@ -83,6 +84,7 @@ interface ScheduledTriggersViewProps {
       scheduledUtcMs: number;
       timezoneName: string;
       isActive: boolean;
+      repeatAnnually?: boolean;
       status: ScheduledTrigger['status'];
       deliveryNote: string;
     }>,
@@ -200,6 +202,7 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
   const [scheduleDate, setScheduleDate] = useState(defaults.date);
   const [scheduleTime, setScheduleTime] = useState(defaults.time);
   const [isActive, setIsActive] = useState(true);
+  const [repeatAnnually, setRepeatAnnually] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [aiPersonalizing, setAiPersonalizing] = useState(false);
@@ -355,6 +358,7 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
     setSubject(trg.subject);
     setBody(trg.body);
     setChannel(trg.channel);
+    setRepeatAnnually(Boolean(trg.repeatAnnually));
     const [d, t] = (trg.scheduledAtIso || '').split('T');
     if (d && t) {
       setScheduleDate(d);
@@ -429,6 +433,7 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
           scheduledUtcMs: parsedUtc,
           timezoneName,
           isActive,
+          repeatAnnually,
           status: isActive ? 'scheduled' : 'paused',
           deliveryNote: isActive
             ? 'Updated & armed on background scheduler.'
@@ -453,6 +458,7 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
           scheduledUtcMs: parsedUtc,
           timezoneName,
           isActive,
+          repeatAnnually,
         });
         setConfirmationMsg(
           `Message successfully scheduled for ${contactName} on ${formatTriggerTime(scheduledAtIso, parsedUtc)} (${isActive ? 'Auto-Trigger Armed' : 'Saved as Paused'}).`,
@@ -836,6 +842,19 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
                 />
                 <span className="text-xs font-medium text-slate-800">
                   Activate Auto-Trigger
+                </span>
+              </label>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="flex items-center gap-2.5 p-2.5 w-full border border-slate-200 rounded-lg bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={repeatAnnually}
+                  onChange={(e) => setRepeatAnnually(e.target.checked)}
+                  className="w-4 h-4 accent-teal-700 cursor-pointer"
+                />
+                <span className="text-xs font-medium text-slate-800">
+                  Repeat every year automatically (ideal for Birthdays &amp; Anniversaries)
                 </span>
               </label>
             </div>

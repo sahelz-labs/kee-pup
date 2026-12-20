@@ -161,3 +161,22 @@ export async function verifySubscriptionPayment(params: {
   }
   return data as VerifiedSubscriptionPayment;
 }
+
+export async function redeemPromoCode(code: string): Promise<{
+  ok: boolean;
+  code: string;
+  bonusDays: number;
+  expiresAtIso: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/subscription/redeem-promo', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ code }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to redeem promo code.');
+  }
+  return data as { ok: boolean; code: string; bonusDays: number; expiresAtIso: string };
+}

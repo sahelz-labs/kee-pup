@@ -379,6 +379,7 @@ interface ServerTriggerRecord {
   scheduledAtIso: string;
   scheduledUtcMs: number;
   isActive: boolean;
+  repeatAnnually?: boolean;
   status: 'scheduled' | 'paused' | 'triggered' | 'delivered' | 'failed' | 'cancelled';
   deliveryMethod: string;
   deliveryNote: string;
@@ -677,10 +678,10 @@ async function dispatchDueTrigger(record: ServerTriggerRecord): Promise<void> {
   if (
     record.channel === 'email' &&
     process.env.RESEND_API_KEY &&
-    process.env.RESEND_FROM_EMAIL &&
     record.recipientEmail
   ) {
     try {
+      const fromAddress = process.env.RESEND_FROM_EMAIL || 'Kee Pup <onboarding@resend.dev>';
       const emailResp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -688,7 +689,7 @@ async function dispatchDueTrigger(record: ServerTriggerRecord): Promise<void> {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: process.env.RESEND_FROM_EMAIL,
+          from: fromAddress,
           to: [record.recipientEmail],
           subject: record.subject || `Message for ${record.contactName}`,
           text: record.body,
@@ -794,6 +795,16 @@ async function processDueTriggersLoop() {
         }
         await dispatchDueTrigger(rec);
         const postStatus = rec.status as ServerTriggerRecord['status'];
+        // Feature 2: Recurring Annual Auto-Triggers
+        if (rec.repeatAnnually && (postStatus === 'delivered' || postStatus === 'triggered')) {
+          const nextDate = new Date(rec.scheduledUtcMs);
+          nextDate.setUTCFullYear(nextDate.getUTCFullYear() + 1);
+          rec.scheduledUtcMs = nextDate.getTime();
+          rec.scheduledAtIso = nextDate.toISOString().slice(0, 16);
+          rec.status = 'scheduled';
+          rec.isActive = true;
+          rec.deliveryNote = `${rec.deliveryNote} (Repeats annually · next run ${nextDate.toISOString().slice(0, 10)})`;
+        }
         void sendPushToUser(rec.ownerId, {
           title: `Kee Pup Auto-Trigger: ${rec.contactName}`,
           body:
@@ -1193,7 +1204,7 @@ async function startServer() {
     const uid = req.authUser!.uid;
     res.json({
       schedulerRunning: true,
-      emailGatewayReady: Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL),
+      emailGatewayReady: Boolean(process.env.RESEND_API_KEY),
       smsGatewayReady: Boolean(
         process.env.TWILIO_ACCOUNT_SID &&
           process.env.TWILIO_AUTH_TOKEN &&
@@ -1361,6 +1372,7 @@ async function startServer() {
           scheduledAtIso: String(t.scheduledAtIso || ''),
           scheduledUtcMs: Number(t.scheduledUtcMs || 0),
           isActive: Boolean(t.isActive),
+          repeatAnnually: Boolean(t.repeatAnnually),
           status: t.status || 'scheduled',
           deliveryMethod: String(t.deliveryMethod || ''),
           deliveryNote: String(t.deliveryNote || ''),

@@ -399,6 +399,7 @@ export async function createScheduledTrigger(
     scheduledUtcMs: number;
     timezoneName: string;
     isActive: boolean;
+    repeatAnnually?: boolean;
   },
 ): Promise<ScheduledTrigger> {
   const id = generateId('trg');
@@ -421,6 +422,7 @@ export async function createScheduledTrigger(
     scheduledUtcMs: Number(input.scheduledUtcMs),
     timezoneName: clampStr(input.timezoneName, 80) || 'UTC',
     isActive,
+    repeatAnnually: Boolean(input.repeatAnnually),
     status,
     deliveryMethod: 'Server Auto-Trigger',
     deliveryNote: isActive
@@ -463,6 +465,7 @@ export async function updateScheduledTrigger(
     scheduledUtcMs: number;
     timezoneName: string;
     isActive: boolean;
+    repeatAnnually?: boolean;
     status: TriggerStatus;
     deliveryMethod: string;
     deliveryNote: string;

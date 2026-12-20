@@ -146,6 +146,25 @@ const AdminPage: React.FC = () => {
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminRole, setNewAdminRole] = useState<AdminRole>('admin');
 
+  // Promo codes
+  const [promos, setPromos] = useState<
+    Array<{
+      code: string;
+      bonusDays: number;
+      maxUses: number;
+      usesCount: number;
+      active: boolean;
+      expiresAtIso: string;
+      createdBy: string;
+      createdAtIso: string;
+    }>
+  >([]);
+  const [newPromoForm, setNewPromoForm] = useState({
+    code: '',
+    bonusDays: 14,
+    maxUses: 100,
+  });
+
   const showToast = useCallback((type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 4500);
@@ -199,9 +218,13 @@ const AdminPage: React.FC = () => {
           const data = await adminApi.getPayments();
           setPayments(data.transactions);
         } else if (tab === 'config') {
-          const cfg = await adminApi.getConfig();
+          const [cfg, promoRes] = await Promise.all([
+            adminApi.getConfig(),
+            adminApi.getPromos().catch(() => ({ promos: [] })),
+          ]);
           setConfig(cfg);
           setConfigDraft(cfg);
+          setPromos(promoRes.promos);
           setTrialPointsText((cfg.trialPoints || []).join('\n'));
           setMonthlyPointsText((cfg.monthlyPoints || []).join('\n'));
           setAnnualPointsText((cfg.annualPoints || []).join('\n'));
@@ -409,6 +432,40 @@ const AdminPage: React.FC = () => {
       await loadTabData('admins');
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Could not remove admin');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreatePromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPromoForm.code.trim()) return;
+    setBusy(true);
+    try {
+      await adminApi.createPromo({
+        code: newPromoForm.code.trim().toUpperCase(),
+        bonusDays: Number(newPromoForm.bonusDays) || 14,
+        maxUses: Number(newPromoForm.maxUses) || 100,
+      });
+      showToast('ok', `Created promo code ${newPromoForm.code.trim().toUpperCase()}`);
+      setNewPromoForm({ code: '', bonusDays: 14, maxUses: 100 });
+      await loadTabData('config');
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not create promo code');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePromo = async (code: string) => {
+    if (!confirm(`Delete promo code ${code}?`)) return;
+    setBusy(true);
+    try {
+      await adminApi.deletePromo(code);
+      showToast('ok', `Deleted promo code ${code}`);
+      await loadTabData('config');
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not delete promo code');
     } finally {
       setBusy(false);
     }
@@ -1169,6 +1226,7 @@ const AdminPage: React.FC = () => {
 
         {/* TAB 4: PLANS & APP CONFIG */}
         {activeTab === 'config' && configDraft && (
+          <>
           <form onSubmit={handleSaveConfig} className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="glass-card rounded-2xl p-5 space-y-3">
@@ -1340,6 +1398,94 @@ const AdminPage: React.FC = () => {
               </button>
             </div>
           </form>
+
+          <div className="glass-card rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-bold">Referral &amp; Gift Promo Codes</h2>
+                <p className="text-xs text-slate-500">
+                  Users redeem these codes in Settings → Subscription to add bonus days.
+                </p>
+              </div>
+            </div>
+
+            {adminMe.role === 'super_admin' && (
+              <form onSubmit={handleCreatePromo} className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                <input
+                  type="text"
+                  required
+                  value={newPromoForm.code}
+                  onChange={(e) =>
+                    setNewPromoForm({ ...newPromoForm, code: e.target.value.toUpperCase() })
+                  }
+                  placeholder="CODE (e.g. LAUNCH14)"
+                  className="px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10 font-mono uppercase"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={newPromoForm.bonusDays}
+                  onChange={(e) =>
+                    setNewPromoForm({ ...newPromoForm, bonusDays: Number(e.target.value) })
+                  }
+                  placeholder="Bonus days"
+                  className="px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={newPromoForm.maxUses}
+                  onChange={(e) =>
+                    setNewPromoForm({ ...newPromoForm, maxUses: Number(e.target.value) })
+                  }
+                  placeholder="Max uses"
+                  className="px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create Promo</span>
+                </button>
+              </form>
+            )}
+
+            <div className="space-y-2 text-xs">
+              {promos.map((p) => (
+                <div
+                  key={p.code}
+                  className="p-3 rounded-xl bg-slate-100/70 dark:bg-white/5 flex items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
+                      {p.code}
+                    </span>{' '}
+                    · +{p.bonusDays} days ·{' '}
+                    <span className="text-slate-500 tabular-nums">
+                      {p.usesCount} / {p.maxUses} used
+                    </span>
+                  </div>
+                  {adminMe.role === 'super_admin' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeletePromo(p.code)}
+                      className="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {promos.length === 0 && (
+                <p className="text-slate-500">No promo codes created yet.</p>
+              )}
+            </div>
+          </div>
+          </>
         )}
 
         {/* TAB 5: ADMINS & AUDIT */}

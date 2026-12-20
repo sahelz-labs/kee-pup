@@ -213,7 +213,7 @@ service cloud.firestore {
         'ownerId', 'category', 'contactId', 'contactName', 'recipientEmail',
         'recipientPhone', 'recipientSocial', 'channel', 'subject', 'body',
         'libraryMessageId', 'scheduledAtIso', 'scheduledUtcMs', 'timezoneName',
-        'isActive', 'status', 'deliveryMethod', 'deliveryNote',
+        'isActive', 'repeatAnnually', 'status', 'deliveryMethod', 'deliveryNote',
         'lastAttemptAtIso', 'deliveredAtIso', 'createdAt', 'updatedAt'
       ])
       && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
@@ -231,6 +231,7 @@ service cloud.firestore {
       && data.scheduledUtcMs is number && data.scheduledUtcMs > 0
       && data.timezoneName is string && data.timezoneName.size() <= 80
       && data.isActive is bool
+      && (!('repeatAnnually' in data) || data.repeatAnnually is bool)
       && data.status in ['scheduled', 'paused', 'triggered', 'delivered', 'failed', 'cancelled']
       && data.deliveryMethod is string && data.deliveryMethod.size() <= 60
       && data.deliveryNote is string && data.deliveryNote.size() <= 400

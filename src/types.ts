@@ -173,6 +173,7 @@ export interface ScheduledTrigger {
   scheduledAtIso: string; // YYYY-MM-DDTHH:mm
   scheduledUtcMs: number;
   timezoneName: string;
+  repeatAnnually?: boolean;
   isActive: boolean;
   status: TriggerStatus;
   deliveryMethod: string;

@@ -226,4 +226,26 @@ export const adminApi = {
     adminFetch<{ waitlist: Array<Record<string, unknown>> }>('/api/admin/waitlist'),
   getAuditLogs: () =>
     adminFetch<{ logs: Array<Record<string, unknown>> }>('/api/admin/audit-logs'),
+  getPromos: () =>
+    adminFetch<{
+      promos: Array<{
+        code: string;
+        bonusDays: number;
+        maxUses: number;
+        usesCount: number;
+        active: boolean;
+        expiresAtIso: string;
+        createdBy: string;
+        createdAtIso: string;
+      }>;
+    }>('/api/admin/promos'),
+  createPromo: (payload: { code: string; bonusDays: number; maxUses: number; expiresAtIso?: string }) =>
+    adminFetch<{ ok: boolean }>('/api/admin/promos', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deletePromo: (code: string) =>
+    adminFetch<{ ok: boolean }>(`/api/admin/promos/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    }),
 };

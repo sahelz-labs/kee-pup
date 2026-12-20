@@ -13,6 +13,7 @@ import {
 import type { PaymentTransaction, UserSubscription } from '../types';
 import {
   createFlutterwaveCheckoutSession,
+  redeemPromoCode,
   type ServerCapabilities,
   type VerifiedSubscriptionPayment,
 } from '../services/automationService';
@@ -66,6 +67,34 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [updatingPref, setUpdatingPref] = useState(false);
+  const [promoCode, setPromoCode] = useState('');
+  const [redeemingPromo, setRedeemingPromo] = useState(false);
+  const [promoFeedback, setPromoFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
+
+  const handleRedeemPromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!promoCode.trim()) return;
+    setRedeemingPromo(true);
+    setPromoFeedback(null);
+    try {
+      const res = await redeemPromoCode(promoCode.trim());
+      setPromoCode('');
+      setPromoFeedback({
+        type: 'ok',
+        text: `Code ${res.code} redeemed! +${res.bonusDays} bonus days added (valid until ${formatReadableDate(res.expiresAtIso)}).`,
+      });
+      setTimeout(() => window.location.reload(), 1200);
+    } catch (err) {
+      setPromoFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not redeem promo code.',
+      });
+    } finally {
+      setRedeemingPromo(false);
+    }
+  };
 
   useEffect(() => {
     void fetchPublicBillingConfig().then((cfg) => {
@@ -370,6 +399,47 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
             )}
           </div>
         </div>
+      </section>
+
+      {/* Promo / Gift Code Redemption */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-slate-900">
+              Have a Referral or Gift Code?
+            </h3>
+            <p className="text-xs text-slate-500">
+              Redeem an official Kee Pup promo code to extend your trial or active plan.
+            </p>
+          </div>
+          <form onSubmit={handleRedeemPromo} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={promoCode}
+              onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+              placeholder="ENTER CODE (E.G. LAUNCH14)"
+              className="px-3 py-2 text-xs font-mono uppercase border border-slate-200 rounded-lg w-48"
+            />
+            <button
+              type="submit"
+              disabled={redeemingPromo || !promoCode.trim()}
+              className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-50 cursor-pointer"
+            >
+              {redeemingPromo ? 'Applying...' : 'Redeem'}
+            </button>
+          </form>
+        </div>
+        {promoFeedback && (
+          <div
+            className={`p-3 rounded-lg text-xs border ${
+              promoFeedback.type === 'ok'
+                ? 'bg-teal-50 border-teal-200 text-teal-800'
+                : 'bg-red-50 border-red-200 text-red-700'
+            }`}
+          >
+            {promoFeedback.text}
+          </div>
+        )}
       </section>
 
       {/* Pricing Plans Comparison Grid */}

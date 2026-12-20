@@ -1554,4 +1554,178 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
       .get();
     res.json({ logs: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
   });
+
+  // --- Promo & Gift Codes (Admin + User Redemption) ---
+  app.get('/api/admin/promos', requireAdmin, async (_req, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Firebase Admin is required.' });
+      return;
+    }
+    const snap = await adminDb
+      .collection('promo_codes')
+      .orderBy('createdAtIso', 'desc')
+      .limit(100)
+      .get();
+    res.json({ promos: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
+  });
+
+  app.post('/api/admin/promos', requireAdmin, requireSuperAdmin, async (req: AdminRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Firebase Admin is required.' });
+      return;
+    }
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const code = rawCode.replace(/[^A-Z0-9_-]/g, '');
+    const bonusDays = Math.max(1, Math.min(365, Math.round(Number(req.body?.bonusDays) || 14)));
+    const maxUses = Math.max(1, Math.min(100000, Math.round(Number(req.body?.maxUses) || 100)));
+    const expiresAtIso =
+      typeof req.body?.expiresAtIso === 'string' ? req.body.expiresAtIso.trim() : '';
+
+    if (!code || code.length < 3 || code.length > 32) {
+      res.status(400).json({ error: 'Promo code must be 3–32 alphanumeric characters.' });
+      return;
+    }
+
+    const promo = {
+      code,
+      bonusDays,
+      maxUses,
+      usesCount: 0,
+      active: true,
+      expiresAtIso,
+      createdBy: req.adminUser!.email,
+      createdAtIso: new Date().toISOString(),
+    };
+    await adminDb.collection('promo_codes').doc(code).set(promo);
+    await logAdminAudit(
+      req.adminUser!,
+      'promo.create',
+      code,
+      `+${bonusDays}d, maxUses=${maxUses}`,
+    );
+    res.json({ ok: true, promo });
+  });
+
+  app.delete(
+    '/api/admin/promos/:code',
+    requireAdmin,
+    requireSuperAdmin,
+    async (req: AdminRequest, res) => {
+      if (!adminDb) {
+        res.status(503).json({ error: 'Firebase Admin is required.' });
+        return;
+      }
+      const code = decodeURIComponent(String(req.params.code || '')).trim().toUpperCase();
+      if (!code) {
+        res.status(400).json({ error: 'Promo code is required.' });
+        return;
+      }
+      await adminDb.collection('promo_codes').doc(code).delete();
+      await logAdminAudit(req.adminUser!, 'promo.delete', code, 'Deleted promo code');
+      res.json({ ok: true });
+    },
+  );
+
+  app.post('/api/subscription/redeem-promo', requireFirebaseUser, async (req: AdminRequest, res) => {
+    try {
+      if (!adminDb) {
+        res.status(503).json({ error: 'Promo redemption requires server database connection.' });
+        return;
+      }
+      const uid = req.authUser!.uid;
+      const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+      const code = rawCode.replace(/[^A-Z0-9_-]/g, '');
+      if (!code) {
+        res.status(400).json({ error: 'Enter a valid promo or gift code.' });
+        return;
+      }
+
+      const promoRef = adminDb.collection('promo_codes').doc(code);
+      const promoSnap = await promoRef.get();
+      if (!promoSnap.exists) {
+        res.status(404).json({ error: 'Promo code not found.' });
+        return;
+      }
+      const promo = promoSnap.data() as {
+        code: string;
+        bonusDays: number;
+        maxUses: number;
+        usesCount: number;
+        active: boolean;
+        expiresAtIso?: string;
+      };
+      if (!promo.active) {
+        res.status(400).json({ error: 'This promo code is no longer active.' });
+        return;
+      }
+      if (promo.expiresAtIso && new Date(promo.expiresAtIso).getTime() <= Date.now()) {
+        res.status(400).json({ error: 'This promo code has expired.' });
+        return;
+      }
+      if ((promo.usesCount || 0) >= (promo.maxUses || 1)) {
+        res.status(400).json({ error: 'This promo code has reached its redemption limit.' });
+        return;
+      }
+
+      const redemptionId = `${uid}_${code}`;
+      const redemptionRef = adminDb.collection('promo_redemptions').doc(redemptionId);
+      const redemptionSnap = await redemptionRef.get();
+      if (redemptionSnap.exists) {
+        res.status(409).json({ error: 'You have already redeemed this promo code.' });
+        return;
+      }
+
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const subRef = adminDb.collection('subscriptions').doc(uid);
+      const subSnap = await subRef.get();
+      const current = subSnap.exists ? (subSnap.data() as Record<string, unknown>) : {};
+      const currentExpMs =
+        typeof current.expiresAtIso === 'string' ? new Date(current.expiresAtIso).getTime() : 0;
+      const baseMs = Number.isFinite(currentExpMs) && currentExpMs > nowMs ? currentExpMs : nowMs;
+      const bonusDays = Math.max(1, Number(promo.bonusDays) || 14);
+      const newExpiresAtIso = new Date(baseMs + bonusDays * 24 * 60 * 60 * 1000).toISOString();
+      const currentPlan =
+        current.plan === 'monthly' || current.plan === 'annual' ? current.plan : 'free_trial';
+
+      await subRef.set(
+        {
+          uid,
+          plan: currentPlan,
+          status: currentPlan === 'free_trial' ? 'trialing' : 'active',
+          expiresAtIso: newExpiresAtIso,
+          paymentStatus: currentPlan === 'free_trial' ? 'trial_active' : 'paid',
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+
+      await redemptionRef.set({
+        uid,
+        email: req.authUser!.email || '',
+        code,
+        bonusDays,
+        redeemedAtIso: nowIso,
+      });
+      await promoRef.update({ usesCount: FieldValue.increment(1) });
+      await adminDb.collection('activities').add({
+        ownerId: uid,
+        category: 'system',
+        action: 'Promo code redeemed',
+        detail: `Redeemed ${code} for +${bonusDays} days (valid until ${newExpiresAtIso.slice(0, 10)})`,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      res.json({
+        ok: true,
+        code,
+        bonusDays,
+        expiresAtIso: newExpiresAtIso,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to redeem promo code.',
+      });
+    }
+  });
 }
