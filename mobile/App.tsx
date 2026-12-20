@@ -83,10 +83,95 @@ WebBrowser.maybeCompleteAuthSession();
 
 type TabId = 'home' | 'contacts' | 'occasions' | 'ai' | 'settings';
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <SafeAreaView style={{ flex: 1, backgroundColor: '#040d11', justifyContent: 'center', padding: 24 }}>
+          <View style={{ backgroundColor: '#091b22', borderRadius: 16, padding: 20, borderWidth: 1, borderColor: 'rgba(20,184,166,0.3)', gap: 12 }}>
+            <Text style={{ color: '#5eead4', fontSize: 13, fontWeight: '800' }}>KEE PUP · RECOVERY</Text>
+            <Text style={{ color: '#f1f5f9', fontSize: 16, fontWeight: '700' }}>Something went wrong</Text>
+            <Text style={{ color: '#94a3b8', fontSize: 12 }}>{this.state.error.message}</Text>
+            <TouchableOpacity
+              onPress={() => this.setState({ error: null })}
+              style={{ backgroundColor: '#14b8a6', borderRadius: 10, paddingVertical: 12, alignItems: 'center' }}
+            >
+              <Text style={{ color: '#fff', fontWeight: '700' }}>Try Again</Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function GoogleSignInButton({
+  androidClientId,
+  webClientId,
+  inputBg,
+  cardBorder,
+  textColor,
+}: {
+  androidClientId: string;
+  webClientId: string;
+  inputBg: string;
+  cardBorder: string;
+  textColor: string;
+}) {
+  const [req, res, promptAsync] = Google.useIdTokenAuthRequest({
+    androidClientId: androidClientId || undefined,
+    webClientId: webClientId || undefined,
+  });
+
+  useEffect(() => {
+    if (res?.type === 'success') {
+      const idToken = res.params?.id_token;
+      if (idToken) {
+        const cred = GoogleAuthProvider.credential(idToken);
+        void signInWithCredential(auth, cred).catch((err) => {
+          Alert.alert('Google Sign-In Failed', err instanceof Error ? err.message : 'Try again.');
+        });
+      }
+    }
+  }, [res]);
+
+  return (
+    <TouchableOpacity
+      onPress={() => void promptAsync()}
+      disabled={!req}
+      style={[
+        styles.primaryBtn,
+        {
+          backgroundColor: inputBg,
+          borderWidth: 1,
+          borderColor: cardBorder,
+        },
+      ]}
+    >
+      <Text style={{ color: textColor, fontSize: 14, fontWeight: '700' }}>
+        Continue with Google
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
 export default function App() {
   return (
-    <SafeAreaProvider>
-      <KeePupMobile />
+    <SafeAreaProvider style={{ flex: 1, backgroundColor: '#040d11' }}>
+      <AppErrorBoundary>
+        <KeePupMobile />
+      </AppErrorBoundary>
     </SafeAreaProvider>
   );
 }
@@ -100,28 +185,12 @@ function KeePupMobile() {
 
   const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '';
   const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
-  const [googleReq, googleRes, promptGoogleAsync] = Google.useIdTokenAuthRequest({
-    androidClientId: googleAndroidClientId || undefined,
-    webClientId: googleWebClientId || undefined,
-  });
 
   useEffect(() => {
     void AsyncStorage.getItem('@keepup_onboarded').then((val) => {
       setOnboarded(val === 'true');
     });
   }, []);
-
-  useEffect(() => {
-    if (googleRes?.type === 'success') {
-      const idToken = googleRes.params?.id_token;
-      if (idToken) {
-        const cred = GoogleAuthProvider.credential(idToken);
-        void signInWithCredential(auth, cred).catch((err) => {
-          Alert.alert('Google Sign-In Failed', err instanceof Error ? err.message : 'Try again.');
-        });
-      }
-    }
-  }, [googleRes]);
 
   // Auth form
   const [isSignUp, setIsSignUp] = useState(false);
@@ -587,24 +656,15 @@ function KeePupMobile() {
               {authBusy ? 'Please wait...' : isSignUp ? 'Create Account' : 'Sign In'}
             </Text>
           </TouchableOpacity>
-          {(googleAndroidClientId || googleWebClientId) && (
-            <TouchableOpacity
-              onPress={() => void promptGoogleAsync()}
-              disabled={!googleReq}
-              style={[
-                styles.primaryBtn,
-                {
-                  backgroundColor: palette.inputBg,
-                  borderWidth: 1,
-                  borderColor: palette.cardBorder,
-                },
-              ]}
-            >
-              <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700' }}>
-                Continue with Google
-              </Text>
-            </TouchableOpacity>
-          )}
+          {(googleAndroidClientId || googleWebClientId) ? (
+            <GoogleSignInButton
+              androidClientId={googleAndroidClientId}
+              webClientId={googleWebClientId}
+              inputBg={palette.inputBg}
+              cardBorder={palette.cardBorder}
+              textColor={palette.text}
+            />
+          ) : null}
           <TouchableOpacity onPress={() => setIsSignUp(!isSignUp)} style={{ alignItems: 'center', paddingVertical: 6 }}>
             <Text style={{ color: palette.tealText, fontSize: 13, fontWeight: '600' }}>
               {isSignUp ? 'Already have an account? Sign In' : 'New to Kee Pup? Start 30-Day Trial'}

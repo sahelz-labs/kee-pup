@@ -62,6 +62,14 @@
       "eas": {
         "projectId": "ee34018e-dbc6-4ce4-9be7-002851505940"
       }
+    },
+    "updates": {
+      "url": "https://u.expo.dev/ee34018e-dbc6-4ce4-9be7-002851505940"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "ee34018e-dbc6-4ce4-9be7-002851505940"
+      }
     }
   }
 }
