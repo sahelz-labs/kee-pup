@@ -12,11 +12,15 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Google from 'expo-auth-session/providers/google';
 import { StatusBar } from 'expo-status-bar';
 import * as WebBrowser from 'expo-web-browser';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signOut,
   type User,
@@ -41,9 +45,11 @@ import {
   Sun,
   Trash2,
   Users,
+  Volume2,
   X,
 } from 'lucide-react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { OnboardingCarousel } from './src/components/OnboardingCarousel';
 import { auth, db } from './src/firebase';
 import {
   apiPost,
@@ -58,6 +64,7 @@ import {
   importPhoneContacts,
   openChannelIntent,
   pickImageForScanner,
+  playBase64Audio,
   scheduleLocalReminder,
 } from './src/services/native';
 import { useAuroraTheme } from './src/theme';
@@ -71,6 +78,8 @@ import type {
   UserProfile,
   UserSubscription,
 } from './src/types';
+
+WebBrowser.maybeCompleteAuthSession();
 
 type TabId = 'home' | 'contacts' | 'occasions' | 'ai' | 'settings';
 
@@ -86,6 +95,33 @@ function KeePupMobile() {
   const { palette, mode, setMode } = useAuroraTheme('auto');
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [onboarded, setOnboarded] = useState<boolean | null>(null);
+  const [briefingBusy, setBriefingBusy] = useState(false);
+
+  const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '';
+  const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
+  const [googleReq, googleRes, promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    androidClientId: googleAndroidClientId || undefined,
+    webClientId: googleWebClientId || undefined,
+  });
+
+  useEffect(() => {
+    void AsyncStorage.getItem('@keepup_onboarded').then((val) => {
+      setOnboarded(val === 'true');
+    });
+  }, []);
+
+  useEffect(() => {
+    if (googleRes?.type === 'success') {
+      const idToken = googleRes.params?.id_token;
+      if (idToken) {
+        const cred = GoogleAuthProvider.credential(idToken);
+        void signInWithCredential(auth, cred).catch((err) => {
+          Alert.alert('Google Sign-In Failed', err instanceof Error ? err.message : 'Try again.');
+        });
+      }
+    }
+  }, [googleRes]);
 
   // Auth form
   const [isSignUp, setIsSignUp] = useState(false);
@@ -475,11 +511,27 @@ function KeePupMobile() {
     return list.filter((c) => `${c.name} ${c.relationship} ${c.email}`.toLowerCase().includes(q));
   }, [contactScope, personalContacts, businessContacts, searchQuery]);
 
-  if (!authReady) {
+  if (!authReady || onboarded === null) {
     return (
       <SafeAreaView style={[styles.center, { backgroundColor: palette.bg }]}>
         <StatusBar style={palette.isDark ? 'light' : 'dark'} />
         <ActivityIndicator size="large" color={palette.teal} />
+      </SafeAreaView>
+    );
+  }
+
+  // Native Android Onboarding Carousel (shown before Sign-In on first launch)
+  if (!user && !onboarded) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: palette.bg }]}>
+        <StatusBar style={palette.isDark ? 'light' : 'dark'} />
+        <OnboardingCarousel
+          palette={palette}
+          onFinish={() => {
+            setOnboarded(true);
+            void AsyncStorage.setItem('@keepup_onboarded', 'true');
+          }}
+        />
       </SafeAreaView>
     );
   }
@@ -535,6 +587,24 @@ function KeePupMobile() {
               {authBusy ? 'Please wait...' : isSignUp ? 'Create Account' : 'Sign In'}
             </Text>
           </TouchableOpacity>
+          {(googleAndroidClientId || googleWebClientId) && (
+            <TouchableOpacity
+              onPress={() => void promptGoogleAsync()}
+              disabled={!googleReq}
+              style={[
+                styles.primaryBtn,
+                {
+                  backgroundColor: palette.inputBg,
+                  borderWidth: 1,
+                  borderColor: palette.cardBorder,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700' }}>
+                Continue with Google
+              </Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity onPress={() => setIsSignUp(!isSignUp)} style={{ alignItems: 'center', paddingVertical: 6 }}>
             <Text style={{ color: palette.tealText, fontSize: 13, fontWeight: '600' }}>
               {isSignUp ? 'Already have an account? Sign In' : 'New to Kee Pup? Start 30-Day Trial'}
@@ -621,14 +691,53 @@ function KeePupMobile() {
       >
         {tab === 'home' && (
           <>
-            <View style={[styles.card, { backgroundColor: palette.tealSoft, borderColor: palette.cardBorder, padding: 16 }]}>
-              <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
-                {subscription?.plan === 'free_trial' ? '30-DAY FREE TRIAL' : `${subscription?.plan?.toUpperCase()} PLAN`}
-              </Text>
-              <Text style={{ color: palette.text, fontSize: 16, fontWeight: '700', marginTop: 4 }}>
-                {daysLeft} day{daysLeft === 1 ? '' : 's'} remaining
-              </Text>
-              <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 4 }}>
+            <View style={[styles.card, { backgroundColor: palette.tealSoft, borderColor: palette.cardBorder, padding: 16, gap: 10 }]}>
+              <View style={styles.rowBetween}>
+                <View>
+                  <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
+                    {subscription?.plan === 'free_trial' ? '30-DAY FREE TRIAL' : `${subscription?.plan?.toUpperCase()} PLAN`}
+                  </Text>
+                  <Text style={{ color: palette.text, fontSize: 16, fontWeight: '700', marginTop: 4 }}>
+                    {daysLeft} day{daysLeft === 1 ? '' : 's'} remaining
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  disabled={briefingBusy}
+                  onPress={async () => {
+                    setBriefingBusy(true);
+                    try {
+                      const res = await apiPost<{ audioBase64?: string; mimeType?: string; script?: string }>(
+                        '/api/ai/voice-briefing',
+                        {
+                          userName: profile?.displayName || 'Friend',
+                          voiceName: profile?.voiceName || 'Kore',
+                          upcoming: occasions.slice(0, 5).map((o) => ({
+                            title: o.title,
+                            monthDay: o.monthDay,
+                            category: o.category,
+                          })),
+                        },
+                      );
+                      if (res.audioBase64) {
+                        await playBase64Audio(res.audioBase64, res.mimeType || 'audio/mp3');
+                      } else if (res.script) {
+                        Alert.alert('Daily Briefing', res.script);
+                      }
+                    } catch (err) {
+                      Alert.alert('Voice Briefing', err instanceof Error ? err.message : 'Unable to play.');
+                    } finally {
+                      setBriefingBusy(false);
+                    }
+                  }}
+                  style={[styles.pillBtn, { backgroundColor: palette.teal }]}
+                >
+                  <Volume2 size={14} color="#fff" />
+                  <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>
+                    {briefingBusy ? 'Loading...' : 'Play Briefing'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={{ color: palette.textMuted, fontSize: 12 }}>
                 Synced live with your Kee Pup Web &amp; Cloud workspace.
               </Text>
             </View>

@@ -1,3 +1,4 @@
+import { Audio } from 'expo-av';
 import * as Contacts from 'expo-contacts';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
@@ -124,4 +125,24 @@ export async function openChannelIntent(params: {
     return;
   }
   await Linking.openURL(`sms:?body=${encodedBody}`);
+}
+
+let activeSound: Audio.Sound | null = null;
+
+export async function playBase64Audio(base64: string, mimeType = 'audio/mp3'): Promise<void> {
+  if (activeSound) {
+    await activeSound.stopAsync().catch(() => undefined);
+    await activeSound.unloadAsync().catch(() => undefined);
+    activeSound = null;
+  }
+  await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
+  const uri = `data:${mimeType};base64,${base64}`;
+  const { sound } = await Audio.Sound.createAsync({ uri }, { shouldPlay: true });
+  activeSound = sound;
+  sound.setOnPlaybackStatusUpdate((status) => {
+    if (status.isLoaded && status.didJustFinish) {
+      void sound.unloadAsync();
+      if (activeSound === sound) activeSound = null;
+    }
+  });
 }
