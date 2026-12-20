@@ -65,6 +65,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [voiceBriefingEnabled, setVoiceBriefingEnabled] = useState(profile.voiceBriefingEnabled);
   const [voiceName, setVoiceName] = useState<VoiceName>(profile.voiceName || 'Kore');
   const [reminderDaysBefore, setReminderDaysBefore] = useState(profile.reminderDaysBefore ?? 2);
+  const [timezoneName, setTimezoneName] = useState(
+    profile.timezoneName || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+  );
   const [autoSendEnabled, setAutoSendEnabled] = useState(profile.autoSendEnabled);
   const [defaultPersonalChannel, setDefaultPersonalChannel] = useState<ChannelType>(
     profile.defaultPersonalChannel || 'whatsapp',
@@ -110,6 +113,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         voiceBriefingEnabled,
         voiceName,
         reminderDaysBefore,
+        timezoneName,
         autoSendEnabled,
         defaultPersonalChannel,
         defaultBusinessChannel,
@@ -272,6 +276,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <option value={7}>7 days before</option>
               </select>
             </div>
+          </div>
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Preferred Timezone
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Used for scheduling wishes and daily reminders accurately when you travel.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <select
+              value={timezoneName}
+              onChange={(e) => setTimezoneName(e.target.value)}
+              className="flex-1 min-w-[200px] px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+            >
+              {[
+                Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+                'UTC',
+                'America/New_York',
+                'America/Chicago',
+                'America/Los_Angeles',
+                'Europe/London',
+                'Europe/Paris',
+                'Africa/Lagos',
+                'Africa/Nairobi',
+                'Asia/Dubai',
+                'Asia/Tokyo',
+                'Australia/Sydney',
+              ]
+                .filter((v, i, a) => v && a.indexOf(v) === i)
+                .map((tz) => (
+                  <option key={tz} value={tz}>
+                    {tz}
+                  </option>
+                ))}
+            </select>
+            <button
+              type="button"
+              onClick={() =>
+                setTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+              }
+              className="px-3 py-2 text-xs font-medium text-teal-700 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 cursor-pointer"
+            >
+              Detect Device
+            </button>
           </div>
         </section>
 

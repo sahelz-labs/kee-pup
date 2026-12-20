@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Briefcase,
   Check,
+  Download,
   Edit3,
   Heart,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  Upload,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -30,6 +32,19 @@ interface ContactsViewProps {
   onUpdatePersonal: (contact: PersonalContact) => Promise<void>;
   onUpdateBusiness: (contact: BusinessContact) => Promise<void>;
   onDeleteContact: (category: ContactCategory, id: string) => Promise<void>;
+  onImportContacts?: (
+    category: ContactCategory,
+    rows: Array<{
+      name: string;
+      relationship: string;
+      importantDate: string;
+      importantDateLabel?: string;
+      email?: string;
+      phone?: string;
+      notes?: string;
+      businessName?: string;
+    }>,
+  ) => Promise<number>;
   onNavigate: (section: NavSection) => void;
 }
 
@@ -45,8 +60,12 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   onUpdatePersonal,
   onUpdateBusiness,
   onDeleteContact,
+  onImportContacts,
   onNavigate,
 }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importFeedback, setImportFeedback] = useState<string | null>(null);
   const [tableScope, setTableScope] = useState<'both' | ContactCategory>(
     categoryMode === 'personal'
       ? 'personal'
@@ -246,6 +265,154 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.vcf,text/csv,text/vcard"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file || !onImportContacts) return;
+              setImporting(true);
+              setImportFeedback(null);
+              try {
+                const text = await file.text();
+                const parsed: Array<{
+                  name: string;
+                  relationship: string;
+                  importantDate: string;
+                  importantDateLabel?: string;
+                  email?: string;
+                  phone?: string;
+                  notes?: string;
+                  businessName?: string;
+                }> = [];
+
+                if (file.name.toLowerCase().endsWith('.vcf') || text.includes('BEGIN:VCARD')) {
+                  const cards = text.split(/BEGIN:VCARD/i).slice(1);
+                  for (const card of cards) {
+                    const fnMatch = card.match(/^FN(?:;[^:]*)?:(.+)$/im);
+                    const telMatch = card.match(/^TEL(?:;[^:]*)?:(.+)$/im);
+                    const emailMatch = card.match(/^EMAIL(?:;[^:]*)?:(.+)$/im);
+                    const bdayMatch = card.match(/^BDAY(?:;[^:]*)?:(\d{4}-)?(\d{2})-?(\d{2})/im);
+                    const orgMatch = card.match(/^ORG(?:;[^:]*)?:(.+)$/im);
+                    const name = fnMatch?.[1]?.trim() || '';
+                    if (!name) continue;
+                    const mmdd = bdayMatch ? `${bdayMatch[2]}-${bdayMatch[3]}` : '01-01';
+                    parsed.push({
+                      name,
+                      relationship: orgMatch ? 'Client' : 'Friend',
+                      importantDate: mmdd,
+                      importantDateLabel: bdayMatch ? 'Birthday' : 'Special Day',
+                      email: emailMatch?.[1]?.trim() || '',
+                      phone: telMatch?.[1]?.trim() || '',
+                      businessName: orgMatch?.[1]?.replace(/;/g, ' ').trim() || '',
+                    });
+                  }
+                } else {
+                  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+                  const header = (lines[0] || '').toLowerCase().split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
+                  const hasHeader = header.includes('name') || header.includes('email') || header.includes('phone');
+                  const dataLines = hasHeader ? lines.slice(1) : lines;
+                  for (const line of dataLines) {
+                    const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+                    const get = (key: string, fallbackIdx: number) => {
+                      const idx = header.indexOf(key);
+                      return (idx >= 0 ? cols[idx] : cols[fallbackIdx]) || '';
+                    };
+                    const name = get('name', 0);
+                    if (!name) continue;
+                    const rawDate = get('date', 2) || get('birthday', 2) || '01-01';
+                    const mmddMatch = rawDate.match(/(\d{2}-\d{2})$/);
+                    parsed.push({
+                      name,
+                      relationship: get('relationship', 1) || 'Friend',
+                      importantDate: mmddMatch ? mmddMatch[1] : '01-01',
+                      email: get('email', 3),
+                      phone: get('phone', 4),
+                      notes: get('notes', 5),
+                    });
+                  }
+                }
+
+                if (parsed.length === 0) {
+                  setImportFeedback('No valid contacts found in file.');
+                } else {
+                  const targetCat: ContactCategory =
+                    tableScope === 'business' || categoryMode === 'business'
+                      ? 'business'
+                      : 'personal';
+                  const count = await onImportContacts(targetCat, parsed);
+                  setImportFeedback(`Imported ${count} contact${count === 1 ? '' : 's'} into ${targetCat}.`);
+                }
+              } catch (err) {
+                setImportFeedback(err instanceof Error ? err.message : 'Import failed.');
+              } finally {
+                setImporting(false);
+              }
+            }}
+          />
+          {onImportContacts && (
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              <Upload className="w-3.5 h-3.5 text-teal-700" />
+              <span>{importing ? 'Importing...' : 'Import CSV / .vcf'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const rows = [
+                ['Category', 'Name', 'Relationship', 'Date (MM-DD)', 'Email', 'Phone', 'Notes'],
+                ...personalContacts.map((c) => [
+                  'personal',
+                  c.name,
+                  c.relationship,
+                  c.importantDate,
+                  c.email,
+                  c.phone,
+                  c.memories,
+                ]),
+                ...businessContacts.map((c) => [
+                  'business',
+                  c.name,
+                  c.relationship,
+                  c.importantDate,
+                  c.email,
+                  c.phone,
+                  c.businessNotes,
+                ]),
+              ];
+              const csv = rows
+                .map((r) =>
+                  r
+                    .map((v) => {
+                      const s = String(v ?? '');
+                      return s.includes(',') || s.includes('"') || s.includes('\n')
+                        ? `"${s.replace(/"/g, '""')}"`
+                        : s;
+                    })
+                    .join(','),
+                )
+                .join('\n');
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = 'keepup-contacts.csv';
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-teal-700" />
+            <span>Export CSV</span>
+          </button>
           <button
             type="button"
             onClick={() => onNavigate('agent')}
@@ -276,6 +443,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
           )}
         </div>
       </div>
+
+      {importFeedback && (
+        <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-800 flex items-center justify-between gap-2">
+          <span>{importFeedback}</span>
+          <button
+            type="button"
+            onClick={() => setImportFeedback(null)}
+            className="text-teal-700 hover:text-teal-900 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Filter / Search Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3.5">

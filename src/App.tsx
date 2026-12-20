@@ -571,6 +571,63 @@ function KeePupShell() {
     await refreshWorkspace(user.uid);
   };
 
+  const handleBulkImportContacts = async (
+    category: ContactCategory,
+    rows: Array<{
+      name: string;
+      relationship: string;
+      importantDate: string;
+      importantDateLabel?: string;
+      email?: string;
+      phone?: string;
+      notes?: string;
+      businessName?: string;
+    }>,
+  ): Promise<number> => {
+    let imported = 0;
+    for (const r of rows.slice(0, 100)) {
+      if (!r.name?.trim()) continue;
+      if (category === 'personal') {
+        await createPersonalContactWithOccasion(user.uid, {
+          name: r.name.trim(),
+          relationship: r.relationship || 'Friend',
+          importantDate: r.importantDate || '01-01',
+          importantDateLabel: r.importantDateLabel || 'Birthday',
+          importantDateYear: '',
+          memories: r.notes || '',
+          phone: r.phone || '',
+          email: r.email || '',
+          socialMedia: '',
+          giftIdeas: '',
+          location: '',
+          reminderDaysBefore: profile.reminderDaysBefore,
+          preferredChannel: profile.defaultPersonalChannel,
+          autoSend: profile.autoSendEnabled,
+        });
+      } else {
+        await createBusinessContactWithOccasion(user.uid, {
+          name: r.name.trim(),
+          businessName: r.businessName || r.name.trim(),
+          relationship: r.relationship || 'Client',
+          importantDate: r.importantDate || '01-01',
+          importantDateLabel: r.importantDateLabel || 'Client Milestone',
+          importantDateYear: '',
+          businessNotes: r.notes || '',
+          phone: r.phone || '',
+          email: r.email || '',
+          channels: '',
+          accountTier: 'Standard',
+          reminderDaysBefore: profile.reminderDaysBefore,
+          preferredChannel: profile.defaultBusinessChannel,
+          autoSend: profile.autoSendEnabled,
+        });
+      }
+      imported += 1;
+    }
+    await refreshWorkspace(user.uid);
+    return imported;
+  };
+
   const handleDeleteContact = async (
     category: ContactCategory,
     contactId: string,
@@ -965,6 +1022,7 @@ function KeePupShell() {
               onUpdatePersonal={handleUpdatePersonal}
               onUpdateBusiness={handleUpdateBusiness}
               onDeleteContact={(cat, id) => handleDeleteContact(cat, id)}
+              onImportContacts={handleBulkImportContacts}
               onNavigate={setActiveSection}
             />
           )}
@@ -1094,12 +1152,12 @@ function KeePupShell() {
       {/* Mobile Bottom Dock (Home · Contacts · Center + Orb · Calendar · More) */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 dark:bg-[#07151a]/95 backdrop-blur-xl border-t border-slate-200/90 dark:border-teal-500/20 px-3 pt-1.5 pb-2 flex items-end justify-around"
+        className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 dark:bg-[#07151a]/95 backdrop-blur-xl border-t border-slate-200/90 dark:border-teal-500/20 px-3 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-end justify-around"
       >
         <button
           type="button"
           onClick={() => setActiveSection('dashboard')}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+          className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
             activeSection === 'dashboard'
               ? 'text-teal-700 dark:text-teal-300'
               : 'text-slate-500 dark:text-slate-400'
@@ -1112,7 +1170,7 @@ function KeePupShell() {
         <button
           type="button"
           onClick={() => setActiveSection('contacts')}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+          className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
             activeSection === 'contacts'
               ? 'text-teal-700 dark:text-teal-300'
               : 'text-slate-500 dark:text-slate-400'
@@ -1131,7 +1189,7 @@ function KeePupShell() {
             setAddModalOpen(true);
           }}
           aria-label="Quick add contact"
-          className="-mt-5 w-12 h-12 rounded-full bg-teal-600 dark:bg-teal-400 text-white dark:text-slate-950 flex items-center justify-center shadow-[0_0_24px_rgba(20,184,166,0.65)] ring-4 ring-slate-50 dark:ring-[#040d11] active:scale-95 transition-transform cursor-pointer"
+          className="-mt-6 w-13 h-13 rounded-full bg-teal-600 dark:bg-teal-400 text-white dark:text-slate-950 flex items-center justify-center shadow-[0_0_24px_rgba(20,184,166,0.65)] ring-4 ring-slate-50 dark:ring-[#040d11] active:scale-95 transition-transform cursor-pointer"
         >
           <Plus className="w-6 h-6 stroke-[2.5]" />
         </button>
@@ -1139,7 +1197,7 @@ function KeePupShell() {
         <button
           type="button"
           onClick={() => setActiveSection('occasions')}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+          className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
             activeSection === 'occasions'
               ? 'text-teal-700 dark:text-teal-300'
               : 'text-slate-500 dark:text-slate-400'
@@ -1152,7 +1210,7 @@ function KeePupShell() {
         <button
           type="button"
           onClick={() => setMoreSheetOpen(true)}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold cursor-pointer ${
+          className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
             activeSection === 'agent' ||
             activeSection === 'messages' ||
             activeSection === 'settings'

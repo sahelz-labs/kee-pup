@@ -67,6 +67,7 @@ export interface UserProfile {
   voiceBriefingEnabled: boolean;
   voiceName: VoiceName;
   reminderDaysBefore: number;
+  timezoneName?: string;
   autoSendEnabled: boolean;
   defaultPersonalChannel: ChannelType;
   defaultBusinessChannel: ChannelType;
@@ -124,6 +125,7 @@ export interface SpecialOccasion {
   year: string;
   notes: string;
   reminderDaysBefore: number;
+  timezoneName?: string;
   autoSend: boolean;
   preferredChannel: ChannelType;
   createdAt?: unknown;

@@ -1659,7 +1659,7 @@ const AdminPage: React.FC = () => {
       </main>
 
       {/* Mobile Bottom Nav */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/70 dark:border-white/10 bg-white/90 dark:bg-slate-950/90 backdrop-blur-xl px-2 py-1.5 flex items-center justify-around">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/70 dark:border-white/10 bg-white/95 dark:bg-slate-950/95 backdrop-blur-xl px-2 pt-2.5 pb-[max(0.9rem,env(safe-area-inset-bottom))] flex items-center justify-around">
         {navItems.slice(0, 5).map((item) => {
           const active = activeTab === item.id;
           return (

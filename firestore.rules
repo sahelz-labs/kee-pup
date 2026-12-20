@@ -37,13 +37,13 @@ service cloud.firestore {
         'uid', 'email', 'displayName', 'photoURL', 'categoryMode',
         'voiceBriefingEnabled', 'voiceName', 'reminderDaysBefore',
         'autoSendEnabled', 'defaultPersonalChannel', 'defaultBusinessChannel',
-        'favoriteMessageIds', 'webhookUrl', 'createdAt', 'updatedAt'
+        'favoriteMessageIds', 'webhookUrl', 'timezoneName', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'uid', 'email', 'displayName', 'photoURL', 'categoryMode',
         'voiceBriefingEnabled', 'voiceName', 'reminderDaysBefore',
         'autoSendEnabled', 'defaultPersonalChannel', 'defaultBusinessChannel',
-        'favoriteMessageIds', 'webhookUrl', 'createdAt', 'updatedAt'
+        'favoriteMessageIds', 'webhookUrl', 'timezoneName', 'createdAt', 'updatedAt'
       ])
       && data.uid is string && data.uid == request.auth.uid && data.uid == userId && isValidId(data.uid)
       && data.email is string && data.email.size() <= 254
@@ -59,6 +59,7 @@ service cloud.firestore {
       && data.favoriteMessageIds is list && data.favoriteMessageIds.size() <= 100
       && (data.favoriteMessageIds.size() == 0 || data.favoriteMessageIds[0] is string)
       && data.webhookUrl is string && data.webhookUrl.size() <= 500
+      && (!('timezoneName' in data) || (data.timezoneName is string && data.timezoneName.size() <= 80))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
