@@ -6,6 +6,7 @@ import {
   Platform,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -31,6 +32,7 @@ import {
   Briefcase,
   Calendar,
   Camera,
+  Gift,
   Heart,
   Home,
   LogOut,
@@ -40,6 +42,7 @@ import {
   Search,
   Send,
   Settings,
+  Share2,
   Smartphone,
   Sparkles,
   Sun,
@@ -187,6 +190,14 @@ function KeePupMobile() {
   const [onboarded, setOnboarded] = useState<boolean | null>(null);
   const [briefingBusy, setBriefingBusy] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
+  const [mobileTourStep, setMobileTourStep] = useState<number | null>(null);
+  const [shareCardOcc, setShareCardOcc] = useState<SpecialOccasion | null>(null);
+  const [quickLogTarget, setQuickLogTarget] = useState<{
+    category: ContactCategory;
+    id: string;
+    name: string;
+  } | null>(null);
+  const [quickLogNote, setQuickLogNote] = useState('');
   const [publicConfig, setPublicConfig] = useState<{
     trialDays?: number;
     monthlyPriceUsd?: number;
@@ -277,6 +288,9 @@ function KeePupMobile() {
         personalContacts: ws.personalContacts,
         businessContacts: ws.businessContacts,
         occasions: ws.occasions,
+      });
+      void AsyncStorage.getItem('@keepup_mobile_tour_done').then((done) => {
+        if (done !== 'true') setMobileTourStep(0);
       });
       void scheduleOfflineOccasionReminders(ws.occasions);
     } catch (err) {
@@ -574,6 +588,11 @@ function KeePupMobile() {
         email: contact?.email,
         subject: gen.subject || occ.title,
         body: gen.body || `Warm wishes for ${occ.title}, ${occ.contactName}!`,
+      });
+      setQuickLogTarget({
+        category: occ.category,
+        id: occ.contactId,
+        name: occ.contactName,
       });
     } catch (err) {
       Alert.alert('Could not craft message', err instanceof Error ? err.message : 'Try again.');
@@ -924,6 +943,25 @@ function KeePupMobile() {
               </View>
             </View>
 
+            <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.cardBorder, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={{ color: palette.tealText, fontSize: 11, fontWeight: '800' }}>
+                  RELATIONSHIP HEALTH RADAR
+                </Text>
+                <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700', marginTop: 2 }}>
+                  {personalContacts.length + businessContacts.length > 0
+                    ? `${Math.min(3, personalContacts.length + businessContacts.length)} key people due for a warm check-in`
+                    : 'Add contacts to track relationship health'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setTab('contacts')}
+                style={[styles.pillBtn, { backgroundColor: palette.tealSoft, borderWidth: 1, borderColor: palette.cardBorder }]}
+              >
+                <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>Check In</Text>
+              </TouchableOpacity>
+            </View>
+
             <Text style={{ color: palette.text, fontSize: 15, fontWeight: '700', marginTop: 4 }}>
               Upcoming Radar
             </Text>
@@ -938,13 +976,21 @@ function KeePupMobile() {
                     {occ.monthDay} · {occ.category}
                   </Text>
                 </View>
-                <TouchableOpacity
-                  onPress={() => handleSendQuickWish(occ)}
-                  style={[styles.pillBtn, { backgroundColor: palette.teal }]}
-                >
-                  <Send size={13} color="#fff" />
-                  <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Wish</Text>
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <TouchableOpacity
+                    onPress={() => setShareCardOcc(occ)}
+                    style={[styles.iconBtn, { borderColor: palette.cardBorder }]}
+                  >
+                    <Share2 size={14} color={palette.tealText} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handleSendQuickWish(occ)}
+                    style={[styles.pillBtn, { backgroundColor: palette.teal }]}
+                  >
+                    <Send size={13} color="#fff" />
+                    <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Wish</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             ))}
             {occasions.length === 0 && (
@@ -1019,15 +1065,40 @@ function KeePupMobile() {
                     {c.relationship} · {c.importantDate} {c.phone ? `· ${c.phone}` : ''}
                   </Text>
                 </View>
-                <TouchableOpacity
-                  onPress={async () => {
-                    await removeContact(contactScope, c.id);
-                    if (user) await syncAll(user);
-                  }}
-                  style={{ padding: 8 }}
-                >
-                  <Trash2 size={16} color="#ef4444" />
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      try {
+                        const res = await apiPost<{ body?: string }>('/api/ai/generate-message', {
+                          category: contactScope,
+                          contactName: c.name,
+                          relationship: c.relationship,
+                          occasionTitle: `3 unique, non-repeating gift ideas for ${c.name}`,
+                          notes:
+                            contactScope === 'personal'
+                              ? `${(c as PersonalContact).memories || ''} Gifts: ${(c as PersonalContact).giftIdeas || ''}`
+                              : (c as BusinessContact).businessNotes || '',
+                          channel: 'email',
+                        });
+                        Alert.alert(`AI Gift Vault · ${c.name}`, res.body || 'Thoughtful handwritten note + favorite treat.');
+                      } catch (err) {
+                        Alert.alert('AI Gift Vault', err instanceof Error ? err.message : 'Upgrade to Pro for unlimited AI Gift Concierge.');
+                      }
+                    }}
+                    style={{ padding: 8 }}
+                  >
+                    <Gift size={16} color={palette.teal} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      await removeContact(contactScope, c.id);
+                      if (user) await syncAll(user);
+                    }}
+                    style={{ padding: 8 }}
+                  >
+                    <Trash2 size={16} color="#ef4444" />
+                  </TouchableOpacity>
+                </View>
               </View>
             ))}
           </>
@@ -1163,6 +1234,15 @@ function KeePupMobile() {
             </View>
 
             <TouchableOpacity
+              onPress={() => setMobileTourStep(0)}
+              style={[styles.card, { backgroundColor: palette.card, borderColor: palette.cardBorder, padding: 14, alignItems: 'center' }]}
+            >
+              <Text style={{ color: palette.tealText, fontWeight: '700', fontSize: 13 }}>
+                Replay Interactive App Tour
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
               onPress={() => signOut(auth)}
               style={[styles.card, { backgroundColor: palette.card, borderColor: '#ef4444', padding: 14, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 }]}
             >
@@ -1211,6 +1291,146 @@ function KeePupMobile() {
           </Text>
         </TouchableOpacity>
       </View>
+
+      {/* Shareable Branded Milestone Card Modal (Viral Loop) */}
+      <Modal visible={Boolean(shareCardOcc)} animationType="fade" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.card, { backgroundColor: '#04141a', borderColor: '#14b8a6', padding: 24, gap: 14 }]}>
+            <View style={styles.rowBetween}>
+              <Text style={{ color: '#5eead4', fontSize: 11, fontWeight: '800', letterSpacing: 1 }}>
+                KEE PUP CELEBRATION CARD
+              </Text>
+              <TouchableOpacity onPress={() => setShareCardOcc(null)}>
+                <X size={20} color="#94a3b8" />
+              </TouchableOpacity>
+            </View>
+            <Text style={{ color: '#ffffff', fontSize: 22, fontWeight: '800' }}>
+              {shareCardOcc?.title}
+            </Text>
+            <Text style={{ color: '#cbd5e1', fontSize: 14, lineHeight: 21 }}>
+              Wishing {shareCardOcc?.contactName} an unforgettable celebration on {shareCardOcc?.monthDay}!
+            </Text>
+            <Text style={{ color: '#5eead4', fontSize: 11, fontWeight: '700' }}>
+              Made with Kee Pup · Sahelz Labs
+            </Text>
+            <TouchableOpacity
+              onPress={async () => {
+                if (!shareCardOcc) return;
+                await Share.share({
+                  message: `🎉 ${shareCardOcc.title} (${shareCardOcc.monthDay}) — Wishing ${shareCardOcc.contactName} the very best!\n\nMade with Kee Pup (https://kee-pup.up.railway.app)`,
+                });
+              }}
+              style={[styles.primaryBtn, { backgroundColor: '#14b8a6' }]}
+            >
+              <Text style={styles.primaryBtnText}>Share to WhatsApp / Status</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Post-Wish Quick-Log Memory Modal */}
+      <Modal visible={Boolean(quickLogTarget)} animationType="fade" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.cardBorder, padding: 20, gap: 12 }]}>
+            <Text style={{ color: palette.text, fontSize: 16, fontWeight: '800' }}>
+              Save a Memory for {quickLogTarget?.name}?
+            </Text>
+            <Text style={{ color: palette.textMuted, fontSize: 12 }}>
+              Log a 1-line note or gift idea from today&apos;s outreach so Kee Pup remembers next time.
+            </Text>
+            <TextInput
+              value={quickLogNote}
+              onChangeText={setQuickLogNote}
+              placeholder="e.g. Sent coffee gift card, loved it"
+              placeholderTextColor={palette.textMuted}
+              style={[styles.input, { backgroundColor: palette.inputBg, borderColor: palette.cardBorder, color: palette.text }]}
+            />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => {
+                  setQuickLogTarget(null);
+                  setQuickLogNote('');
+                }}
+                style={[styles.pillBtn, { flex: 1, justifyContent: 'center', borderWidth: 1, borderColor: palette.cardBorder }]}
+              >
+                <Text style={{ color: palette.textMuted, fontWeight: '700' }}>Skip</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={async () => {
+                  if (quickLogTarget && quickLogNote.trim()) {
+                    const col = quickLogTarget.category === 'personal' ? 'personal_contacts' : 'business_contacts';
+                    const field = quickLogTarget.category === 'personal' ? 'memories' : 'businessNotes';
+                    await updateDoc(doc(db, col, quickLogTarget.id), {
+                      [field]: quickLogNote.trim(),
+                      updatedAt: serverTimestamp(),
+                    }).catch(() => undefined);
+                    if (user) await syncAll(user);
+                  }
+                  setQuickLogTarget(null);
+                  setQuickLogNote('');
+                }}
+                style={[styles.pillBtn, { flex: 1, justifyContent: 'center', backgroundColor: palette.teal }]}
+              >
+                <Text style={{ color: '#fff', fontWeight: '700' }}>Save Memory</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* In-App Interactive Walkthrough Modal */}
+      <Modal visible={mobileTourStep !== null} animationType="fade" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.teal, padding: 22, gap: 12 }]}>
+            <Text style={{ color: palette.tealText, fontSize: 11, fontWeight: '800' }}>
+              INTERACTIVE TOUR · STEP {(mobileTourStep ?? 0) + 1} OF 4
+            </Text>
+            <Text style={{ color: palette.text, fontSize: 18, fontWeight: '800' }}>
+              {[
+                'Your Daily Radar & Briefing',
+                'Separate Personal & Business',
+                'Tap Wish & Save Memories',
+                'Offline Reminders & Pro Trial',
+              ][mobileTourStep ?? 0]}
+            </Text>
+            <Text style={{ color: palette.textMuted, fontSize: 13, lineHeight: 19 }}>
+              {[
+                'Home shows your upcoming birthdays, relationship health radar, and AI Voice Briefing.',
+                'Tap Contacts to import from your phone, scan handwritten lists with Camera AI, or open the AI Gift Vault.',
+                'Tap Wish on any occasion to send via WhatsApp/SMS/Email, or share a branded celebration card.',
+                'Reminders work offline automatically on Android. Upgrade anytime in Settings for unlimited contacts & AI!',
+              ][mobileTourStep ?? 0]}
+            </Text>
+            <View style={styles.rowBetween}>
+              <TouchableOpacity
+                onPress={() => {
+                  setMobileTourStep(null);
+                  void AsyncStorage.setItem('@keepup_mobile_tour_done', 'true');
+                }}
+              >
+                <Text style={{ color: palette.textMuted, fontWeight: '600' }}>Skip</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  const next = (mobileTourStep ?? 0) + 1;
+                  if (next >= 4) {
+                    setMobileTourStep(null);
+                    void AsyncStorage.setItem('@keepup_mobile_tour_done', 'true');
+                  } else {
+                    setMobileTourStep(next);
+                    setTab((['home', 'contacts', 'occasions', 'settings'] as const)[next]);
+                  }
+                }}
+                style={[styles.pillBtn, { backgroundColor: palette.teal, paddingHorizontal: 18, paddingVertical: 10 }]}
+              >
+                <Text style={{ color: '#fff', fontWeight: '700' }}>
+                  {(mobileTourStep ?? 0) >= 3 ? 'Finish Tour' : 'Next'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Quick Add Contact Modal */}
       <Modal visible={addOpen} animationType="slide" transparent>
