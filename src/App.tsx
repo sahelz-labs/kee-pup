@@ -22,7 +22,9 @@ import { useDynamicTheme } from './hooks/useTheme';
 import { InteractiveWalkthrough } from './components/InteractiveWalkthrough';
 import {
   getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -261,6 +263,20 @@ function KeePupShell() {
   }, []);
 
   useEffect(() => {
+    const win = window as unknown as {
+      __keepupNativeGoogleSignIn?: (idToken: string) => Promise<void>;
+    };
+    win.__keepupNativeGoogleSignIn = async (idToken: string) => {
+      if (!idToken) return;
+      const cred = GoogleAuthProvider.credential(idToken);
+      await signInWithCredential(auth, cred);
+    };
+    return () => {
+      delete win.__keepupNativeGoogleSignIn;
+    };
+  }, []);
+
+  useEffect(() => {
     initPwaServiceWorker();
     void testConnection();
     void getRedirectResult(auth).catch((err) => {
@@ -403,6 +419,13 @@ function KeePupShell() {
   };
 
   const handleGoogleSignIn = async () => {
+    const rnBridge = (
+      window as unknown as { ReactNativeWebView?: { postMessage: (msg: string) => void } }
+    ).ReactNativeWebView;
+    if (rnBridge) {
+      rnBridge.postMessage(JSON.stringify({ type: 'REQUEST_GOOGLE_SIGN_IN' }));
+      return;
+    }
     setSigningIn(true);
     setAuthError(null);
     try {

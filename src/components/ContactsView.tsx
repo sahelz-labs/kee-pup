@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Briefcase,
@@ -8,6 +8,7 @@ import {
   Heart,
   Plus,
   Search,
+  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -66,6 +67,10 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const isNativeMobile =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { ReactNativeWebView?: unknown }).ReactNativeWebView);
+
   const [tableScope, setTableScope] = useState<'both' | ContactCategory>(
     categoryMode === 'personal'
       ? 'personal'
@@ -77,6 +82,44 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   const [relationshipFilter, setRelationshipFilter] = useState('all');
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  useEffect(() => {
+    if (!isNativeMobile || !onImportContacts) return;
+    const win = window as unknown as {
+      __keepupNativeContactsImport?: (
+        rows: Array<{
+          name: string;
+          relationship?: string;
+          importantDate?: string;
+          email?: string;
+          phone?: string;
+        }>,
+      ) => Promise<void>;
+    };
+    win.__keepupNativeContactsImport = async (rows) => {
+      setImporting(true);
+      try {
+        const targetCat: ContactCategory =
+          tableScope === 'business' || categoryMode === 'business' ? 'business' : 'personal';
+        const normalized = rows.map((r) => ({
+          name: r.name,
+          relationship: r.relationship || (targetCat === 'business' ? 'Client' : 'Friend'),
+          importantDate: r.importantDate || '01-01',
+          email: r.email || '',
+          phone: r.phone || '',
+        }));
+        const count = await onImportContacts(targetCat, normalized);
+        setImportFeedback(`Imported ${count} phone contact${count === 1 ? '' : 's'} into ${targetCat}.`);
+      } catch (err) {
+        setImportFeedback(err instanceof Error ? err.message : 'Phone import failed.');
+      } finally {
+        setImporting(false);
+      }
+    };
+    return () => {
+      delete win.__keepupNativeContactsImport;
+    };
+  }, [isNativeMobile, onImportContacts, tableScope, categoryMode]);
 
   // Inline row editing state
   const [editingRow, setEditingRow] = useState<{
@@ -353,6 +396,22 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               }
             }}
           />
+          {isNativeMobile && onImportContacts && (
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => {
+                setImporting(true);
+                (
+                  window as unknown as { ReactNativeWebView?: { postMessage: (msg: string) => void } }
+                ).ReactNativeWebView?.postMessage(JSON.stringify({ type: 'IMPORT_PHONE_CONTACTS' }));
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-teal-700" />
+              <span>{importing ? 'Importing...' : 'Import Phone Contacts'}</span>
+            </button>
+          )}
           {onImportContacts && (
             <button
               type="button"
