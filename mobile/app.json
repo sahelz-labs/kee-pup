@@ -2,7 +2,7 @@
   "expo": {
     "name": "Kee Pup",
     "slug": "kee-pup",
-    "scheme": "keepup",
+    "scheme": ["keepup", "com.sahelzlabs.keepup"],
     "version": "1.0.0",
     "runtimeVersion": {
       "policy": "appVersion"

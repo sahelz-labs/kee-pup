@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { makeRedirectUri } from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import { StatusBar } from 'expo-status-bar';
 import * as WebBrowser from 'expo-web-browser';
@@ -139,6 +140,9 @@ function GoogleSignInButton({
   const [req, res, promptAsync] = Google.useIdTokenAuthRequest({
     androidClientId: androidClientId || undefined,
     webClientId: webClientId || undefined,
+    redirectUri: makeRedirectUri({
+      native: 'com.sahelzlabs.keepup:/oauthredirect',
+    }),
   });
 
   useEffect(() => {
