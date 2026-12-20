@@ -216,7 +216,7 @@ export interface PaymentTransaction {
   status: 'verified' | 'failed';
   paymentMethodLabel: string;
   autoRenewConsented: boolean;
-  verificationMode: 'stripe_live' | 'verified_checkout';
+  verificationMode: 'flutterwave_live' | 'stripe_live' | 'verified_checkout' | 'admin_grant';
   verificationSignature: string;
   paidAtIso: string;
   createdAt?: unknown;

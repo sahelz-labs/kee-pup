@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  CalendarCheck,
   Check,
   CreditCard,
   Lock,
@@ -13,11 +12,11 @@ import {
 } from 'lucide-react';
 import type { PaymentTransaction, UserSubscription } from '../types';
 import {
-  createStripeCheckoutSession,
-  verifySubscriptionPayment,
+  createFlutterwaveCheckoutSession,
   type ServerCapabilities,
   type VerifiedSubscriptionPayment,
 } from '../services/automationService';
+import { fetchPublicBillingConfig, type PublicBillingConfig } from '../services/adminService';
 
 interface SubscriptionSectionProps {
   subscription: UserSubscription;
@@ -61,15 +60,21 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
   onUpdateSubscription,
 }) => {
   const [checkoutPlan, setCheckoutPlan] = useState<'monthly' | 'annual' | null>(null);
-  const [cardholderName, setCardholderName] = useState('');
-  const [cardNumber, setCardNumber] = useState('');
-  const [expiry, setExpiry] = useState('');
-  const [cvc, setCvc] = useState('');
+  const [liveConfig, setLiveConfig] = useState<PublicBillingConfig | null>(null);
   const [consentAutoRenew, setConsentAutoRenew] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [updatingPref, setUpdatingPref] = useState(false);
+
+  useEffect(() => {
+    void fetchPublicBillingConfig().then((cfg) => {
+      if (cfg) setLiveConfig(cfg);
+    });
+  }, []);
+
+  const monthlyPrice = liveConfig?.monthlyPriceUsd ?? 1.5;
+  const annualPrice = liveConfig?.annualPriceUsd ?? 12.0;
 
   const daysRemaining = getDaysRemaining(subscription.expiresAtIso);
   const isExpired = subscription.status === 'expired' || daysRemaining <= 0;
@@ -81,63 +86,30 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
 
   const openCheckout = (plan: 'monthly' | 'annual') => {
     setCheckoutPlan(plan);
-    setCardholderName('');
-    setCardNumber('');
-    setExpiry('');
-    setCvc('');
     setConsentAutoRenew(true);
     setCheckoutError(null);
   };
 
-  const handleStripeCheckout = async () => {
+  const handleFlutterwaveCheckout = async () => {
     if (!checkoutPlan) return;
     setProcessing(true);
     setCheckoutError(null);
     try {
-      const session = await createStripeCheckoutSession({
+      const session = await createFlutterwaveCheckoutSession({
         plan: checkoutPlan,
         autoRenew: consentAutoRenew,
       });
-      if (session.stripeConfigured && session.url) {
+      if (session.flutterwaveConfigured && session.url) {
         window.location.href = session.url;
         return;
       }
-      setCheckoutError('Stripe live checkout is not configured; complete verified card checkout below.');
-    } catch (err) {
-      setCheckoutError(err instanceof Error ? err.message : 'Unable to start Stripe checkout.');
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const handleCardCheckoutSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!checkoutPlan) return;
-    setProcessing(true);
-    setCheckoutError(null);
-    try {
-      const verified = await verifySubscriptionPayment({
-        plan: checkoutPlan,
-        autoRenew: consentAutoRenew,
-        cardholderName,
-        cardNumber,
-        expiry,
-        cvc,
-      });
-      // Immediately clear sensitive card input fields from component memory
-      setCardNumber('');
-      setExpiry('');
-      setCvc('');
-
-      await onActivatePaidPlan(verified);
-      setCheckoutPlan(null);
-      setStatusMessage(
-        `Activated ${
-          verified.plan === 'annual' ? 'Annual Plan ($12.00 / 1 year)' : 'Monthly Plan ($1.50 / 1 month)'
-        }. Receipt ${verified.transactionId} saved.`,
+      setCheckoutError(
+        'Flutterwave USD checkout is not configured yet. Please ask the administrator to set FLW_SECRET_KEY.',
       );
     } catch (err) {
-      setCheckoutError(err instanceof Error ? err.message : 'Payment verification failed.');
+      setCheckoutError(
+        err instanceof Error ? err.message : 'Unable to start Flutterwave checkout.',
+      );
     } finally {
       setProcessing(false);
     }
@@ -469,12 +441,12 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
             </div>
             <div>
               <span className="font-display text-3xl font-bold text-slate-900 tabular-nums">
-                $1.50
+                ${monthlyPrice.toFixed(2)}
               </span>
               <span className="text-xs text-slate-500 ml-1.5">/ 1 month</span>
             </div>
             <p className="text-xs text-slate-500 tabular-nums">
-              Equals $18.00 per year across 12 monthly payments.
+              Equals ${(monthlyPrice * 12).toFixed(2)} per year across 12 monthly payments.
             </p>
             <ul className="space-y-2 text-xs text-slate-700 pt-2 border-t border-slate-100">
               <li className="flex items-center gap-2">
@@ -498,8 +470,8 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
             className="w-full py-2.5 px-4 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
           >
             {subscription.plan === 'monthly' && subscription.status === 'active'
-              ? 'Renew Monthly ($1.50)'
-              : 'Choose Monthly ($1.50 / mo)'}
+              ? `Renew Monthly ($${monthlyPrice.toFixed(2)})`
+              : `Choose Monthly ($${monthlyPrice.toFixed(2)} / mo)`}
           </button>
         </div>
 
@@ -507,26 +479,35 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
         <div className="bg-teal-50/40 rounded-xl p-6 border-2 border-teal-700 flex flex-col justify-between gap-5 relative">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-base font-bold text-slate-900">Annual Plan</h3>
+              <h3 className="font-display text-base font-bold text-slate-900">
+                {liveConfig?.annualLabel || 'Annual Plan'}
+              </h3>
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-teal-700 text-white text-[11px] font-semibold">
                 <Sparkles className="w-3 h-3" />
-                <span>Most Economical · Save 33%</span>
+                <span>
+                  Most Economical · Save{' '}
+                  {monthlyPrice > 0
+                    ? `${Math.max(0, Math.round((1 - annualPrice / (monthlyPrice * 12)) * 100))}%`
+                    : '33%'}
+                </span>
               </span>
             </div>
 
             <div>
               <span className="font-display text-3xl font-bold text-slate-900 tabular-nums">
-                $12.00
+                ${annualPrice.toFixed(2)}
               </span>
               <span className="text-xs text-slate-600 ml-1.5">/ 1 year</span>
             </div>
 
             <div className="p-2.5 rounded-lg bg-white border border-teal-200 text-xs text-teal-900 tabular-nums">
               <p className="font-semibold">
-                Only $1.00/month effective — Save $6.00/year
+                Only ${(annualPrice / 12).toFixed(2)}/month effective — Save $
+                {Math.max(0, monthlyPrice * 12 - annualPrice).toFixed(2)}/year
               </p>
               <p className="text-[11px] text-slate-600 mt-0.5">
-                Compared to 12 months at $1.50/mo ($18.00/yr)
+                Compared to 12 months at ${monthlyPrice.toFixed(2)}/mo ($
+                {(monthlyPrice * 12).toFixed(2)}/yr)
               </p>
             </div>
 
@@ -552,8 +533,8 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
             className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 cursor-pointer"
           >
             {subscription.plan === 'annual' && subscription.status === 'active'
-              ? 'Renew Annual ($12.00 / yr)'
-              : 'Get Best Value · Annual ($12.00 / yr)'}
+              ? `Renew Annual ($${annualPrice.toFixed(2)} / yr)`
+              : `Get Best Value · Annual ($${annualPrice.toFixed(2)} / yr)`}
           </button>
         </div>
       </section>
@@ -614,19 +595,19 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
 
       {/* Checkout & Verification Modal */}
       {checkoutPlan && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <p className="text-xs text-teal-700 font-semibold">
                   {checkoutPlan === 'annual'
-                    ? 'Most Economical Plan · Save 33%'
+                    ? 'Most Economical Plan · Best Value'
                     : 'Flexible Monthly Billing'}
                 </p>
                 <h3 className="font-display text-lg font-bold text-slate-900">
                   {checkoutPlan === 'annual'
-                    ? 'Upgrade to Annual ($12.00 / 1 year)'
-                    : 'Subscribe Monthly ($1.50 / 1 month)'}
+                    ? `Upgrade to Annual ($${annualPrice.toFixed(2)} / 1 year)`
+                    : `Subscribe Monthly ($${monthlyPrice.toFixed(2)} / 1 month)`}
                 </h3>
               </div>
               <button
@@ -638,108 +619,37 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCardCheckoutSubmit} className="p-6 overflow-y-auto space-y-4">
-              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+            <div className="p-6 overflow-y-auto space-y-4">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
                 <div>
                   <p className="font-semibold text-slate-900">
-                    {checkoutPlan === 'annual' ? 'Kee Pup Annual Plan' : 'Kee Pup Monthly Plan'}
+                    {checkoutPlan === 'annual'
+                      ? liveConfig?.annualLabel || 'Kee Pup Annual Plan'
+                      : liveConfig?.monthlyLabel || 'Kee Pup Monthly Plan'}
                   </p>
                   <p className="text-slate-500 mt-0.5 tabular-nums">
                     Starts today · Valid for{' '}
                     {checkoutPlan === 'annual' ? '12 months (365 days)' : '1 month (30 days)'}
                   </p>
                 </div>
-                <p className="font-display text-xl font-bold text-slate-900 tabular-nums">
-                  {checkoutPlan === 'annual' ? '$12.00' : '$1.50'}
+                <p className="font-display text-2xl font-bold text-slate-900 tabular-nums">
+                  ${checkoutPlan === 'annual' ? annualPrice.toFixed(2) : monthlyPrice.toFixed(2)}
                 </p>
               </div>
 
-              {capabilities.stripeLiveReady && (
-                <div className="space-y-2 pb-3 border-b border-slate-200">
-                  <button
-                    type="button"
-                    disabled={processing}
-                    onClick={() => void handleStripeCheckout()}
-                    className="w-full py-2.5 px-4 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-slate-800 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Pay via Stripe Secure Checkout</span>
-                  </button>
-                  <p className="text-[11px] text-center text-slate-500">
-                    or complete verified card checkout below
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Cardholder Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={cardholderName}
-                    onChange={(e) => setCardholderName(e.target.value)}
-                    placeholder="Full name on card"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Card Number
-                  </label>
-                  <div className="relative">
-                    <CreditCard className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      required
-                      inputMode="numeric"
-                      autoComplete="cc-number"
-                      value={cardNumber}
-                      onChange={(e) => setCardNumber(e.target.value)}
-                      placeholder="1234 5678 9012 3456"
-                      className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Expiry (MM/YY)
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      autoComplete="cc-exp"
-                      value={expiry}
-                      onChange={(e) => setExpiry(e.target.value)}
-                      placeholder="MM/YY"
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Security Code (CVC)
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      maxLength={4}
-                      autoComplete="cc-csc"
-                      value={cvc}
-                      onChange={(e) => setCvc(e.target.value)}
-                      placeholder="3 or 4 digits"
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg tabular-nums"
-                    />
-                  </div>
-                </div>
+              <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200 text-xs text-teal-900 space-y-1">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-teal-700" />
+                  <span>Powered by Flutterwave Secure Checkout (USD)</span>
+                </p>
+                <p className="text-[11px] text-teal-800 leading-relaxed">
+                  You will complete payment securely on Flutterwave using Card, Bank, or Mobile
+                  Money in USD. Kee Pup never collects or stores your card details.
+                </p>
               </div>
 
               {/* Explicit Auto-Renewal Consent */}
-              <label className="flex items-start gap-2.5 p-3.5 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+              <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={consentAutoRenew}
@@ -747,19 +657,13 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
                   className="mt-0.5 w-4 h-4 accent-teal-700 cursor-pointer"
                 />
                 <span className="text-xs text-slate-700 leading-relaxed">
-                  <strong>Auto-Renewal Consent:</strong> Automatically renew my{' '}
-                  {checkoutPlan === 'annual' ? 'Annual Plan ($12.00/yr)' : 'Monthly Plan ($1.50/mo)'}{' '}
-                  at the end of each billing cycle until I cancel or turn off auto-renew in Settings.
+                  <strong>Auto-Renewal Preference:</strong> Remember my preference to renew{' '}
+                  {checkoutPlan === 'annual'
+                    ? `Annual Plan ($${annualPrice.toFixed(2)}/yr)`
+                    : `Monthly Plan ($${monthlyPrice.toFixed(2)}/mo)`}{' '}
+                  at the end of each billing cycle.
                 </span>
               </label>
-
-              <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" />
-                <span>
-                  Card numbers and security codes are verified in transit and never stored by Kee
-                  Pup.
-                </span>
-              </div>
 
               {checkoutError && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
@@ -776,21 +680,22 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
                   Cancel
                 </button>
                 <button
-                  type="submit"
+                  type="button"
                   disabled={processing}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+                  onClick={() => void handleFlutterwaveCheckout()}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
                 >
-                  <CalendarCheck className="w-3.5 h-3.5" />
+                  <CreditCard className="w-3.5 h-3.5" />
                   <span>
                     {processing
-                      ? 'Verifying Payment...'
+                      ? 'Connecting to Flutterwave...'
                       : checkoutPlan === 'annual'
-                        ? 'Pay & Activate $12.00/yr'
-                        : 'Pay & Activate $1.50/mo'}
+                        ? `Pay $${annualPrice.toFixed(2)} via Flutterwave`
+                        : `Pay $${monthlyPrice.toFixed(2)} via Flutterwave`}
                   </span>
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}

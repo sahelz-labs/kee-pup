@@ -16,6 +16,7 @@ import {
   type Query,
   type QueryDocumentSnapshot,
 } from 'firebase-admin/firestore';
+import { registerAdminAndBillingRoutes } from './server/adminAndBilling.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -164,6 +165,7 @@ interface AuthedRequest extends Request {
   authUser?: {
     uid: string;
     email: string;
+    emailVerified?: boolean;
   };
 }
 
@@ -197,7 +199,9 @@ function decodeBase64Url(input: string): Buffer {
   return Buffer.from(normalized + '='.repeat(padLen), 'base64');
 }
 
-async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: string; email: string }> {
+async function verifyFirebaseIdToken(
+  idToken: string,
+): Promise<{ uid: string; email: string; emailVerified: boolean }> {
   const parts = idToken.split('.');
   if (parts.length !== 3) {
     throw new Error('Malformed Firebase authentication token.');
@@ -213,6 +217,7 @@ async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: string; em
     sub?: string;
     exp?: number;
     email?: string;
+    email_verified?: boolean;
   };
 
   if (header.alg !== 'RS256' || !header.kid) {
@@ -247,7 +252,11 @@ async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: string; em
   if (!payload.sub || typeof payload.sub !== 'string') {
     throw new Error('Token subject missing.');
   }
-  return { uid: payload.sub, email: payload.email || '' };
+  return {
+    uid: payload.sub,
+    email: payload.email || '',
+    emailVerified: Boolean(payload.email_verified),
+  };
 }
 
 async function requireFirebaseUser(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -1107,7 +1116,8 @@ async function startServer() {
           process.env.TWILIO_AUTH_TOKEN &&
           process.env.TWILIO_FROM_NUMBER,
       ),
-      stripeLiveReady: Boolean(process.env.STRIPE_SECRET_KEY),
+      stripeLiveReady: Boolean(process.env.FLW_SECRET_KEY),
+      flutterwaveLiveReady: Boolean(process.env.FLW_SECRET_KEY),
       webPushReady: true,
       subscribedDevicesCount: (pushSubsStore[uid] || []).length,
     });
@@ -1327,208 +1337,29 @@ async function startServer() {
   });
 
   // =========================================================================
-  // SUBSCRIPTION & PAYMENT VERIFICATION ROUTES (Authenticated via Firebase JWT)
+  // FLUTTERWAVE BILLING, PUBLIC CONFIG, ANALYTICS & SECURED ADMIN PANEL
   // =========================================================================
-  app.post('/api/subscription/create-stripe-session', requireFirebaseUser, async (req: AuthedRequest, res) => {
-    try {
-      const stripeKey = process.env.STRIPE_SECRET_KEY;
-      if (!stripeKey) {
-        res.json({ stripeConfigured: false });
-        return;
+  registerAdminAndBillingRoutes({
+    app,
+    adminApp,
+    adminDb,
+    isProduction: IS_PRODUCTION,
+    port: PORT,
+    subscriptionSigningKey: SUBSCRIPTION_SIGNING_KEY,
+    requireFirebaseUser,
+    deleteQueryInBatches,
+    deleteUserFromServerStores: (uid: string) => {
+      for (const [id, rec] of Object.entries(triggerStore)) {
+        if (rec.ownerId === uid) delete triggerStore[id];
       }
-
-      const { plan, autoRenew = true, originUrl } = req.body as {
-        plan?: 'monthly' | 'annual';
-        autoRenew?: boolean;
-        originUrl?: string;
-      };
-      if (plan !== 'monthly' && plan !== 'annual') {
-        res.status(400).json({ error: 'Plan must be monthly or annual.' });
-        return;
+      delete pushSubsStore[uid];
+      for (const key of Object.keys(occasionRemindersStore)) {
+        if (key.startsWith(`${uid}:`)) delete occasionRemindersStore[key];
       }
-
-      const appOrigin = (originUrl || process.env.APP_URL || `http://localhost:${PORT}`).replace(
-        /\/$/,
-        '',
-      );
-      const unitAmountCents = plan === 'annual' ? '1200' : '150';
-      const interval = plan === 'annual' ? 'year' : 'month';
-
-      const params = new URLSearchParams({
-        mode: autoRenew ? 'subscription' : 'payment',
-        success_url: `${appOrigin}/app?stripe_session_id={CHECKOUT_SESSION_ID}&plan=${plan}&auto_renew=${autoRenew ? '1' : '0'}`,
-        cancel_url: `${appOrigin}/app?stripe_cancelled=1`,
-        'line_items[0][quantity]': '1',
-        'line_items[0][price_data][currency]': 'usd',
-        'line_items[0][price_data][unit_amount]': unitAmountCents,
-        'line_items[0][price_data][product_data][name]':
-          plan === 'annual' ? 'Kee Pup Annual Plan (Save 33%)' : 'Kee Pup Monthly Plan',
-        client_reference_id: req.authUser!.uid,
-      });
-      if (autoRenew) {
-        params.append('line_items[0][price_data][recurring][interval]', interval);
-      }
-
-      const stripeResp = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${stripeKey}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: params.toString(),
-      });
-      const data = (await stripeResp.json()) as { url?: string; id?: string; error?: { message?: string } };
-      if (!stripeResp.ok || !data.url) {
-        res.status(400).json({
-          error: data.error?.message || 'Unable to start Stripe Checkout session.',
-        });
-        return;
-      }
-      res.json({ stripeConfigured: true, url: data.url, sessionId: data.id });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Unable to create Stripe session.',
-      });
-    }
-  });
-
-  app.post('/api/subscription/verify-payment', requireFirebaseUser, async (req: AuthedRequest, res) => {
-    try {
-      const uid = req.authUser!.uid;
-      const {
-        plan,
-        autoRenew = true,
-        cardholderName = '',
-        cardNumber = '',
-        expiry = '',
-        cvc = '',
-        stripeSessionId = '',
-      } = req.body as {
-        plan?: 'monthly' | 'annual';
-        autoRenew?: boolean;
-        cardholderName?: string;
-        cardNumber?: string;
-        expiry?: string;
-        cvc?: string;
-        stripeSessionId?: string;
-      };
-
-      if (plan !== 'monthly' && plan !== 'annual') {
-        res.status(400).json({ error: 'Select either the Monthly ($1.50) or Annual ($12.00) plan.' });
-        return;
-      }
-
-      const priceUsd = plan === 'annual' ? 12.0 : 1.5;
-      const durationDays = plan === 'annual' ? 365 : 30;
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
-      const activatedAtIso = now.toISOString();
-      const expiresAtIso = expiresAt.toISOString();
-      const autoRenewConsentAtIso = autoRenew ? activatedAtIso : '';
-
-      let paymentMethodLabel = '';
-      let transactionId = '';
-      let verificationMode: 'stripe_live' | 'verified_checkout' = 'verified_checkout';
-
-      if (stripeSessionId && process.env.STRIPE_SECRET_KEY) {
-        const stripeResp = await fetch(
-          `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(stripeSessionId)}`,
-          {
-            headers: {
-              Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`,
-            },
-          },
-        );
-        const sessionData = (await stripeResp.json()) as {
-          payment_status?: string;
-          client_reference_id?: string;
-          amount_total?: number;
-          id?: string;
-        };
-        if (!stripeResp.ok || sessionData.payment_status !== 'paid') {
-          res.status(402).json({ error: 'Stripe payment has not been confirmed yet.' });
-          return;
-        }
-        if (sessionData.client_reference_id !== uid) {
-          res.status(403).json({ error: 'Stripe session does not belong to this account.' });
-          return;
-        }
-        // The amount actually charged must match the plan being activated.
-        if (sessionData.amount_total !== Math.round(priceUsd * 100)) {
-          res.status(402).json({ error: 'Stripe payment amount does not match the selected plan.' });
-          return;
-        }
-        verificationMode = 'stripe_live';
-        paymentMethodLabel = 'Stripe Verified Checkout';
-        transactionId = `tx_${String(sessionData.id || crypto.randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '')}`;
-      } else {
-        // Without Stripe there is no real charge, so this path must never grant paid access in production.
-        if (IS_PRODUCTION) {
-          res.status(503).json({
-            error: 'Online payments are not available yet. Please try again later.',
-          });
-          return;
-        }
-        // Dev only: validate checkout fields transiently without ever storing PAN or CVC
-        const cleanDigits = cardNumber.replace(/\D/g, '');
-        if (cardholderName.trim().length < 2) {
-          res.status(400).json({ error: 'Enter the cardholder name.' });
-          return;
-        }
-        if (!luhnCheck(cleanDigits)) {
-          res.status(400).json({ error: 'Please enter a valid card number.' });
-          return;
-        }
-        const expMatch = expiry.trim().match(/^(0[1-9]|1[0-2])\/(\d{2}|\d{4})$/);
-        if (!expMatch) {
-          res.status(400).json({ error: 'Enter card expiry in MM/YY format.' });
-          return;
-        }
-        const expMonth = Number(expMatch[1]);
-        const expYearRaw = Number(expMatch[2]);
-        const expYear = expYearRaw < 100 ? 2000 + expYearRaw : expYearRaw;
-        const expEnd = new Date(expYear, expMonth, 0, 23, 59, 59);
-        if (expEnd < now) {
-          res.status(400).json({ error: 'This card is expired.' });
-          return;
-        }
-        if (!/^\d{3,4}$/.test(cvc.trim())) {
-          res.status(400).json({ error: 'Enter a valid 3 or 4 digit security code.' });
-          return;
-        }
-
-        const brand = detectCardBrand(cleanDigits);
-        const last4 = cleanDigits.slice(-4);
-        paymentMethodLabel = `${brand} ending in ${last4}`;
-        transactionId = `tx_${crypto.randomUUID().replace(/-/g, '')}`;
-      }
-
-      const signaturePayload = `${uid}:${plan}:${priceUsd}:${transactionId}:${expiresAtIso}`;
-      const verificationSignature = crypto
-        .createHmac('sha256', SUBSCRIPTION_SIGNING_KEY)
-        .update(signaturePayload)
-        .digest('hex');
-
-      res.json({
-        verified: true,
-        verificationMode,
-        plan,
-        priceUsd,
-        billingCycle: plan,
-        activatedAtIso,
-        expiresAtIso,
-        autoRenew: Boolean(autoRenew),
-        autoRenewConsentAtIso,
-        paymentStatus: 'paid',
-        paymentMethodLabel,
-        transactionId,
-        verificationSignature,
-      });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Unable to process subscription payment.',
-      });
-    }
+      saveTriggerStore();
+      savePushSubsStore();
+      saveOccasionRemindersStore();
+    },
   });
 
   // =========================================================================

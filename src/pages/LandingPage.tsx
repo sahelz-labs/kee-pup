@@ -23,6 +23,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { trackPageView } from '../services/analyticsService';
+import { fetchPublicBillingConfig, type PublicBillingConfig } from '../services/adminService';
 
 const HERO_DESK_SRC = '/src/assets/images/keepup_editorial_desk_1796756544867.jpg';
 const COMPANION_MARK_SRC = '/src/assets/images/keepup_companion_mark_1796756545469.jpg';
@@ -185,6 +187,7 @@ const LandingPage: React.FC = () => {
 
   const [markFailed, setMarkFailed] = useState(false);
   const [heroFailed, setHeroFailed] = useState(false);
+  const [liveConfig, setLiveConfig] = useState<PublicBillingConfig | null>(null);
 
   // Android waitlist modal state
   const [waitlistOpen, setWaitlistOpen] = useState(false);
@@ -201,6 +204,13 @@ const LandingPage: React.FC = () => {
   useEffect(() => {
     const id = setInterval(() => setIsDaytime(isDaytimeNow()), 60_000);
     return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    trackPageView('/');
+    void fetchPublicBillingConfig().then((cfg) => {
+      if (cfg) setLiveConfig(cfg);
+    });
   }, []);
 
   useEffect(() => {
@@ -258,9 +268,50 @@ const LandingPage: React.FC = () => {
   };
 
   const demo = WORKSPACE_MODES[activeDemoMode];
+  const effectiveGooglePlayUrl = liveConfig?.googlePlayUrl?.trim() || GOOGLE_PLAY_URL;
+  const effectivePlans = liveConfig
+    ? [
+        {
+          name: 'Free Trial',
+          price: '$0',
+          cadence: `${liveConfig.trialDays} days`,
+          description: PLANS[0].description,
+          points: PLANS[0].points,
+          cta: `Start ${liveConfig.trialDays}-day free trial`,
+          highlight: false,
+        },
+        {
+          name: liveConfig.monthlyLabel || 'Monthly',
+          price: `$${liveConfig.monthlyPriceUsd.toFixed(2)}`,
+          cadence: '/ month',
+          description: liveConfig.monthlyDescription || PLANS[1].description,
+          points: liveConfig.monthlyPoints?.length ? liveConfig.monthlyPoints : PLANS[1].points,
+          cta: 'Get started free',
+          highlight: false,
+        },
+        {
+          name: liveConfig.annualLabel || 'Annual',
+          price: `$${liveConfig.annualPriceUsd.toFixed(2)}`,
+          cadence: '/ year',
+          description: liveConfig.annualDescription || PLANS[2].description,
+          points: liveConfig.annualPoints?.length ? liveConfig.annualPoints : PLANS[2].points,
+          cta: 'Start free & save',
+          highlight: true,
+          badge:
+            liveConfig.monthlyPriceUsd > 0
+              ? `Save ${Math.max(0, Math.round((1 - liveConfig.annualPriceUsd / (liveConfig.monthlyPriceUsd * 12)) * 100))}%`
+              : 'Best Value',
+        },
+      ]
+    : PLANS;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-300 overflow-x-hidden">
+      {liveConfig?.maintenanceBanner && (
+        <div className="w-full bg-teal-700 text-white text-xs font-medium text-center px-4 py-2">
+          {liveConfig.maintenanceBanner}
+        </div>
+      )}
       {/* Sticky Glass Navbar */}
       <header className="sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/85 dark:bg-slate-950/85 backdrop-blur-md transition-colors duration-300">
         <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -444,9 +495,11 @@ const LandingPage: React.FC = () => {
                 <ArrowRight className="w-4 h-4" />
               </a>
 
-              {GOOGLE_PLAY_URL ? (
+              {effectiveGooglePlayUrl ? (
                 <a
-                  href={GOOGLE_PLAY_URL}
+                  href={effectiveGooglePlayUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center justify-center gap-2 px-6 py-3.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold rounded-xl hover:border-teal-600/60 transition-colors"
                 >
                   <Smartphone className="w-4 h-4 text-teal-700 dark:text-teal-400" />
@@ -795,7 +848,7 @@ const LandingPage: React.FC = () => {
           </div>
 
           <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-5">
-            {PLANS.map((plan) => (
+            {effectivePlans.map((plan) => (
               <div
                 key={plan.name}
                 className={`relative rounded-2xl p-6 border bg-white dark:bg-slate-900 flex flex-col justify-between transition-colors ${
@@ -825,7 +878,7 @@ const LandingPage: React.FC = () => {
                     {plan.description}
                   </p>
                   <ul className="mt-5 space-y-2.5">
-                    {plan.points.map((p) => (
+                    {plan.points.map((p: string) => (
                       <li
                         key={p}
                         className="flex items-start gap-2 text-sm text-slate-600 dark:text-slate-300"

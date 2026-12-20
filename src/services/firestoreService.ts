@@ -184,7 +184,7 @@ export async function activatePaidSubscription(
     paymentMethodLabel: string;
     transactionId: string;
     verificationSignature: string;
-    verificationMode: 'stripe_live' | 'verified_checkout';
+    verificationMode: 'flutterwave_live' | 'stripe_live' | 'verified_checkout' | 'admin_grant';
   },
 ): Promise<{ subscription: UserSubscription; transaction: PaymentTransaction }> {
   const subPath = `subscriptions/${uid}`;

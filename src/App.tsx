@@ -60,6 +60,7 @@ import {
   type VerifiedSubscriptionPayment,
 } from './services/automationService';
 import { initPwaServiceWorker } from './services/pushService';
+import { trackPageView } from './services/analyticsService';
 import type {
   ActivityLog,
   BusinessContact,
@@ -264,6 +265,7 @@ function KeePupShell() {
     });
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
+      trackPageView('/app', firebaseUser?.uid);
       if (!firebaseUser) {
         setProfile(null);
         setSubscription(null);
@@ -298,21 +300,38 @@ function KeePupShell() {
         setTransactions(data.transactions);
         setActivities(data.activities);
 
-        // Handle Stripe Checkout return URL if present
+        // Handle Flutterwave Checkout return URL if present
         const params = new URLSearchParams(window.location.search);
-        const stripeSessionId = params.get('stripe_session_id');
-        const returnPlan = params.get('plan');
+        const flwStatus = params.get('status');
+        const flwTransactionId = params.get('transaction_id');
+        const flwTxRef = params.get('tx_ref') || '';
+        const returnPlan = params.get('flw_plan') || params.get('plan');
         const returnAutoRenew = params.get('auto_renew') !== '0';
-        if (stripeSessionId && (returnPlan === 'monthly' || returnPlan === 'annual')) {
+        if (
+          flwTransactionId &&
+          (flwStatus === 'successful' || flwStatus === 'completed') &&
+          (returnPlan === 'monthly' || returnPlan === 'annual')
+        ) {
           try {
             const verified = await verifySubscriptionPayment({
               plan: returnPlan,
               autoRenew: returnAutoRenew,
-              stripeSessionId,
+              flwTransactionId,
+              flwTxRef,
             });
-            const result = await activatePaidSubscription(firebaseUser.uid, verified);
-            setSubscription(result.subscription);
-            setTransactions((prev) => [result.transaction, ...prev]);
+            if (verified.subscription) {
+              setSubscription(verified.subscription as unknown as UserSubscription);
+              if (verified.transaction) {
+                setTransactions((prev) => [
+                  verified.transaction as unknown as PaymentTransaction,
+                  ...prev,
+                ]);
+              }
+            } else {
+              const result = await activatePaidSubscription(firebaseUser.uid, verified);
+              setSubscription(result.subscription);
+              setTransactions((prev) => [result.transaction, ...prev]);
+            }
             setActiveSection('settings');
             setFocusSubscription(true);
           } finally {
@@ -651,6 +670,13 @@ function KeePupShell() {
   };
 
   const handleActivatePaidPlan = async (verified: VerifiedSubscriptionPayment) => {
+    if (verified.subscription) {
+      setSubscription(verified.subscription as unknown as UserSubscription);
+      if (verified.transaction) {
+        setTransactions((prev) => [verified.transaction as unknown as PaymentTransaction, ...prev]);
+      }
+      return;
+    }
     const result = await activatePaidSubscription(user.uid, verified);
     setSubscription(result.subscription);
     setTransactions((prev) => [result.transaction, ...prev]);

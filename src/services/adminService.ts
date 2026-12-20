@@ -1,0 +1,229 @@
+import { auth } from '../firebase';
+
+export type AdminRole = 'super_admin' | 'admin' | 'support';
+
+export interface PublicBillingConfig {
+  currency: 'USD';
+  trialDays: number;
+  monthlyPriceUsd: number;
+  annualPriceUsd: number;
+  trialLabel: string;
+  monthlyLabel: string;
+  annualLabel: string;
+  trialDescription: string;
+  monthlyDescription: string;
+  annualDescription: string;
+  trialPoints: string[];
+  monthlyPoints: string[];
+  annualPoints: string[];
+  googlePlayUrl: string;
+  maintenanceBanner: string;
+  aiRateLimitPerMinute: number;
+  updatedAtIso: string;
+  updatedBy: string;
+}
+
+export async function fetchPublicBillingConfig(): Promise<PublicBillingConfig | null> {
+  try {
+    const res = await fetch('/api/config/public');
+    if (!res.ok) return null;
+    return (await res.json()) as PublicBillingConfig;
+  } catch {
+    return null;
+  }
+}
+
+async function adminHeaders(): Promise<Record<string, string>> {
+  const token = await auth.currentUser?.getIdToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+async function adminFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = await adminHeaders();
+  const res = await fetch(url, {
+    ...init,
+    headers: { ...headers, ...(init?.headers || {}) },
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export interface AdminOverviewData {
+  users: {
+    total: number;
+    active24h: number;
+    active7d: number;
+    new7d: number;
+    modes: Record<'personal' | 'business' | 'both' | 'unset', number>;
+  };
+  subscriptions: {
+    statuses: Record<'trialing' | 'active' | 'cancelled' | 'expired', number>;
+    plans: Record<'free_trial' | 'monthly' | 'annual', number>;
+  };
+  finance: {
+    totalRevenueUsd: number;
+    revenue30dUsd: number;
+    verifiedTransactions: number;
+  };
+  content: {
+    personalContacts: number;
+    businessContacts: number;
+    occasions: number;
+    waitlistCount: number;
+  };
+  traffic: {
+    sampledTotal: number;
+    visitsToday: number;
+    uniqueSessionsToday: number;
+    devices: Record<'mobile' | 'tablet' | 'desktop', number>;
+    dailyTraffic: { date: string; visits: number }[];
+    hourlyTraffic: { hour: string; visits: number }[];
+    topPaths: { path: string; count: number }[];
+  };
+  recentAuditLogs: Array<{
+    id: string;
+    actorEmail: string;
+    action: string;
+    target: string;
+    detail: string;
+    createdAtIso: string;
+  }>;
+}
+
+export interface AdminUserRow {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  categoryMode: string;
+  lastActiveAtIso: string;
+  createdAtIso: string;
+  disabled: boolean;
+  emailVerified: boolean;
+  lastSignInTime: string;
+  subscription: {
+    plan: string;
+    status: string;
+    priceUsd: number;
+    expiresAtIso: string;
+    autoRenew: boolean;
+  } | null;
+}
+
+export interface AdminUserDetail {
+  uid: string;
+  profile: Record<string, unknown> | null;
+  subscription: Record<string, unknown> | null;
+  auth: {
+    email?: string;
+    disabled: boolean;
+    emailVerified: boolean;
+    creationTime?: string;
+    lastSignInTime?: string;
+  } | null;
+  counts: {
+    personalContacts: number;
+    businessContacts: number;
+    occasions: number;
+    triggers: number;
+  };
+  transactions: Array<Record<string, unknown>>;
+  activities: Array<{
+    id: string;
+    category: string;
+    action: string;
+    detail: string;
+    createdAtIso: string;
+  }>;
+  visits: Array<{
+    id: string;
+    path: string;
+    deviceType: string;
+    browser: string;
+    country: string;
+    createdAtIso: string;
+  }>;
+}
+
+export const adminApi = {
+  getMe: () => adminFetch<{ uid: string; email: string; role: AdminRole; adminDbReady: boolean }>('/api/admin/me'),
+  getOverview: () => adminFetch<AdminOverviewData>('/api/admin/overview'),
+  getUsers: () => adminFetch<{ users: AdminUserRow[] }>('/api/admin/users'),
+  createUser: (payload: {
+    email: string;
+    password: string;
+    displayName: string;
+    categoryMode: 'personal' | 'business' | 'both';
+    plan: 'free_trial' | 'monthly' | 'annual';
+  }) =>
+    adminFetch<{ ok: boolean; uid: string; email: string }>('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getUserDetail: (uid: string) =>
+    adminFetch<AdminUserDetail>(`/api/admin/users/${encodeURIComponent(uid)}`),
+  updateUserSubscription: (
+    uid: string,
+    payload: {
+      plan: 'free_trial' | 'monthly' | 'annual';
+      status: 'trialing' | 'active' | 'cancelled' | 'expired';
+      durationDays: number;
+      autoRenew: boolean;
+      recordRevenue: boolean;
+      customPriceUsd?: number;
+      note?: string;
+    },
+  ) =>
+    adminFetch<{ ok: boolean; subscription: Record<string, unknown> }>(
+      `/api/admin/users/${encodeURIComponent(uid)}/subscription`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  setUserDisabled: (uid: string, disabled: boolean) =>
+    adminFetch<{ ok: boolean; disabled: boolean }>(
+      `/api/admin/users/${encodeURIComponent(uid)}/status`,
+      { method: 'PATCH', body: JSON.stringify({ disabled }) },
+    ),
+  deleteUser: (uid: string) =>
+    adminFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(uid)}`, {
+      method: 'DELETE',
+    }),
+  getPayments: () =>
+    adminFetch<{ transactions: Array<Record<string, unknown>> }>('/api/admin/payments'),
+  getConfig: () => adminFetch<PublicBillingConfig>('/api/admin/config'),
+  updateConfig: (payload: Partial<PublicBillingConfig>) =>
+    adminFetch<PublicBillingConfig>('/api/admin/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getAdmins: () =>
+    adminFetch<{
+      admins: Array<{
+        email: string;
+        role: AdminRole;
+        source: string;
+        addedBy: string;
+        createdAtIso: string;
+      }>;
+    }>('/api/admin/admins'),
+  addAdmin: (email: string, role: AdminRole) =>
+    adminFetch<{ ok: boolean; email: string; role: AdminRole }>('/api/admin/admins', {
+      method: 'POST',
+      body: JSON.stringify({ email, role }),
+    }),
+  removeAdmin: (email: string) =>
+    adminFetch<{ ok: boolean }>(`/api/admin/admins/${encodeURIComponent(email)}`, {
+      method: 'DELETE',
+    }),
+  getVisitors: () =>
+    adminFetch<{ visits: Array<Record<string, unknown>> }>('/api/admin/visitors'),
+  getWaitlist: () =>
+    adminFetch<{ waitlist: Array<Record<string, unknown>> }>('/api/admin/waitlist'),
+  getAuditLogs: () =>
+    adminFetch<{ logs: Array<Record<string, unknown>> }>('/api/admin/audit-logs'),
+};

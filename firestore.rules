@@ -505,46 +505,25 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && incoming().plan == existing().plan
+        && incoming().priceUsd == existing().priceUsd
+        && incoming().billingCycle == existing().billingCycle
         && (
-          // Action: Verified paid plan activation or switch (requires transaction ID & server signature)
-          (
-            incoming().plan in ['monthly', 'annual']
-            && incoming().lastTransactionId.size() > 0
-            && incoming().verificationSignature.size() >= 16
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'plan', 'status', 'priceUsd', 'billingCycle', 'activatedAtIso',
-              'expiresAtIso', 'autoRenew', 'autoRenewConsentAtIso', 'paymentStatus',
-              'paymentMethodLabel', 'lastTransactionId', 'verificationSignature',
-              'dismissedNoticeForPeriod', 'updatedAt'
-            ])
-          ) ||
-          // Action: Manage renewal consent, reminder days, notice dismissal, or cancel/reactivate existing paid cycle
-          (
-            incoming().plan == existing().plan
-            && incoming().priceUsd == existing().priceUsd
-            && incoming().billingCycle == existing().billingCycle
-            && (
-              incoming().status in ['cancelled', 'expired'] ||
-              incoming().status == existing().status ||
-              (existing().plan in ['monthly', 'annual'] && existing().lastTransactionId.size() > 0 && existing().verificationSignature.size() >= 16 && incoming().status == 'active')
-            )
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'autoRenew', 'autoRenewConsentAtIso', 'paymentStatus',
-              'renewalReminderDaysBefore', 'dismissedNoticeForPeriod', 'updatedAt'
-            ])
-          )
-        );
+          incoming().status in ['cancelled', 'expired'] ||
+          incoming().status == existing().status
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'autoRenew', 'autoRenewConsentAtIso', 'paymentStatus',
+          'renewalReminderDaysBefore', 'dismissedNoticeForPeriod', 'updatedAt'
+        ]);
       allow delete: if false;
     }
 
-    // Verified Billing Transaction Receipts (Append-Only)
+    // Verified Billing Transaction Receipts (Server-Only Write)
     match /payment_transactions/{transactionId} {
       allow get: if isSignedIn() && isValidId(transactionId) && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
-        && isValidId(transactionId)
-        && isValidPaymentTransaction(incoming())
-        && incoming().createdAt == request.time;
+      allow create: if false;
       allow update: if false;
       allow delete: if false;
     }

@@ -14,6 +14,7 @@ export interface ServerCapabilities {
   emailGatewayReady: boolean;
   smsGatewayReady: boolean;
   stripeLiveReady: boolean;
+  flutterwaveLiveReady?: boolean;
   webPushReady?: boolean;
   subscribedDevicesCount?: number;
 }
@@ -104,12 +105,12 @@ export async function removeTriggerFromServer(triggerId: string): Promise<void> 
   });
 }
 
-export async function createStripeCheckoutSession(params: {
+export async function createFlutterwaveCheckoutSession(params: {
   plan: 'monthly' | 'annual';
   autoRenew: boolean;
-}): Promise<{ stripeConfigured: boolean; url?: string; sessionId?: string }> {
+}): Promise<{ flutterwaveConfigured: boolean; url?: string; txRef?: string }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/subscription/create-stripe-session', {
+  const res = await fetch('/api/subscription/create-flutterwave-session', {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -119,14 +120,14 @@ export async function createStripeCheckoutSession(params: {
   });
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || 'Failed to initiate Stripe checkout.');
+    throw new Error(data.error || 'Failed to initiate Flutterwave checkout.');
   }
   return data;
 }
 
 export interface VerifiedSubscriptionPayment {
   verified: boolean;
-  verificationMode: 'stripe_live' | 'verified_checkout';
+  verificationMode: 'flutterwave_live' | 'verified_checkout';
   plan: 'monthly' | 'annual';
   priceUsd: number;
   billingCycle: 'monthly' | 'annual';
@@ -138,16 +139,15 @@ export interface VerifiedSubscriptionPayment {
   paymentMethodLabel: string;
   transactionId: string;
   verificationSignature: string;
+  subscription?: Record<string, unknown>;
+  transaction?: Record<string, unknown> | null;
 }
 
 export async function verifySubscriptionPayment(params: {
   plan: 'monthly' | 'annual';
   autoRenew: boolean;
-  cardholderName?: string;
-  cardNumber?: string;
-  expiry?: string;
-  cvc?: string;
-  stripeSessionId?: string;
+  flwTransactionId?: string;
+  flwTxRef?: string;
 }): Promise<VerifiedSubscriptionPayment> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/subscription/verify-payment', {
