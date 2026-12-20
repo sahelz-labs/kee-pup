@@ -52,7 +52,8 @@
           "color": "#0f766e"
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-audio"
     ],
     "web": {
       "favicon": "./assets/favicon.png"
