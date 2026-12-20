@@ -172,6 +172,9 @@ export interface AdminSetupDeps {
   port: number;
   subscriptionSigningKey: string;
   requireFirebaseUser: (req: AdminRequest, res: Response, next: NextFunction) => Promise<void>;
+  verifyFirebaseIdToken?: (
+    idToken: string,
+  ) => Promise<{ uid: string; email: string; emailVerified: boolean }>;
   deleteUserFromServerStores: (uid: string) => void;
   deleteQueryInBatches: (q: Query) => Promise<void>;
 }
@@ -185,6 +188,7 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
     port,
     subscriptionSigningKey,
     requireFirebaseUser,
+    verifyFirebaseIdToken,
     deleteUserFromServerStores,
     deleteQueryInBatches,
   } = deps;
@@ -229,6 +233,13 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
         if (user.emailVerified === false) {
           res.status(403).json({ error: 'Verify your Google account email before accessing /admin.' });
           return;
+        }
+        if (adminApp) {
+          const authRecord = await getAdminAuth(adminApp).getUser(user.uid);
+          if (authRecord.disabled) {
+            res.status(403).json({ error: 'This administrator account has been disabled.' });
+            return;
+          }
         }
         const role = await resolveAdminRole(user.email);
         if (!role) {
@@ -407,7 +418,18 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
       typeof req.body?.sessionId === 'string' ? req.body.sessionId.slice(0, 80) : '';
     const referrer =
       typeof req.body?.referrer === 'string' ? req.body.referrer.slice(0, 300) : '';
-    const uid = typeof req.body?.uid === 'string' ? req.body.uid.slice(0, 128) : '';
+
+    // Never trust client-supplied uid without a verified Firebase Bearer token
+    let uid = '';
+    const authHeader = req.headers.authorization || '';
+    if (authHeader.startsWith('Bearer ') && verifyFirebaseIdToken) {
+      try {
+        const verified = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+        uid = verified.uid;
+      } catch {
+        uid = '';
+      }
+    }
 
     const ua = String(req.headers['user-agent'] || '');
     const { deviceType, browser } = parseDeviceInfo(ua);
@@ -609,7 +631,7 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
             res.status(402).json({ error: 'Flutterwave payment has not been confirmed yet.' });
             return;
           }
-          if (tx.meta?.uid && tx.meta.uid !== uid) {
+          if (!tx.meta?.uid || tx.meta.uid !== uid) {
             res.status(403).json({ error: 'Payment transaction does not belong to this account.' });
             return;
           }
@@ -629,6 +651,37 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
             ? `${tx.card.type || 'Card'} ending in ${tx.card.last_4digits}`
             : `Flutterwave (${tx.payment_type || 'USD'})`;
           transactionId = `flw_${String(tx.id || flwTransactionId).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+          // Idempotency guard: prevent replaying the same Flutterwave transaction ID
+          if (adminDb) {
+            const existingTxSnap = await adminDb
+              .collection('payment_transactions')
+              .doc(transactionId)
+              .get();
+            if (existingTxSnap.exists) {
+              const existingTx = existingTxSnap.data() as Record<string, unknown>;
+              if (existingTx.ownerId !== uid) {
+                res.status(409).json({ error: 'Transaction has already been claimed.' });
+                return;
+              }
+              const subSnap = await adminDb.collection('subscriptions').doc(uid).get();
+              res.json({
+                verified: true,
+                plan,
+                priceUsd: expectedPriceUsd,
+                billingCycle: plan === 'annual' ? '1 year' : '1 month',
+                durationDays,
+                autoRenew: Boolean(autoRenew),
+                paymentMethodLabel,
+                transactionId,
+                verificationMode,
+                verificationSignature: String(existingTx.verificationSignature || ''),
+                subscription: subSnap.exists ? subSnap.data() : undefined,
+                transaction: { id: existingTxSnap.id, ...existingTx },
+              });
+              return;
+            }
+          }
         } else {
           if (isProduction) {
             res.status(503).json({

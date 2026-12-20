@@ -1,3 +1,5 @@
+import { auth } from '../firebase';
+
 const SESSION_KEY = 'keepup_analytics_sid';
 
 function getSessionId(): string {
@@ -13,22 +15,27 @@ function getSessionId(): string {
   }
 }
 
-export function trackPageView(path: string, uid?: string): void {
+export function trackPageView(path: string, _uid?: string): void {
   if (typeof window === 'undefined') return;
-  try {
-    const payload = JSON.stringify({
-      path,
-      uid: uid || '',
-      sessionId: getSessionId(),
-      referrer: document.referrer || '',
-    });
-    void fetch('/api/analytics/track', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload,
-      keepalive: true,
-    }).catch(() => undefined);
-  } catch {
-    // Non-fatal
-  }
+  void (async () => {
+    try {
+      const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+      const payload = JSON.stringify({
+        path,
+        sessionId: getSessionId(),
+        referrer: document.referrer || '',
+      });
+      await fetch('/api/analytics/track', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: payload,
+        keepalive: true,
+      });
+    } catch {
+      // Non-fatal
+    }
+  })();
 }
