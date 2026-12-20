@@ -255,18 +255,19 @@ service cloud.firestore {
         'activatedAtIso', 'expiresAtIso', 'autoRenew', 'autoRenewConsentAtIso',
         'paymentStatus', 'paymentMethodLabel', 'lastTransactionId',
         'verificationSignature', 'renewalReminderDaysBefore',
-        'dismissedNoticeForPeriod', 'createdAt', 'updatedAt'
+        'dismissedNoticeForPeriod', 'trialAutoChargePlan', 'cardLast4',
+        'createdAt', 'updatedAt'
       ])
       && data.uid is string && data.uid == request.auth.uid && data.uid == userId && isValidId(data.uid)
-      && data.plan in ['free_trial', 'monthly', 'annual']
+      && data.plan in ['free', 'free_trial', 'monthly', 'annual']
       && data.status in ['trialing', 'active', 'cancelled', 'expired']
-      && data.priceUsd is number && data.priceUsd >= 0 && data.priceUsd <= 12
-      && data.billingCycle in ['trial', 'monthly', 'annual']
+      && data.priceUsd is number && data.priceUsd >= 0 && data.priceUsd <= 1000
+      && data.billingCycle in ['free', 'trial', 'monthly', 'annual']
       && data.activatedAtIso is string && data.activatedAtIso.size() >= 10 && data.activatedAtIso.size() <= 40
       && data.expiresAtIso is string && data.expiresAtIso.size() >= 10 && data.expiresAtIso.size() <= 40
       && data.autoRenew is bool
       && data.autoRenewConsentAtIso is string && data.autoRenewConsentAtIso.size() <= 40
-      && data.paymentStatus in ['trial_active', 'paid', 'pending', 'cancelled', 'expired']
+      && data.paymentStatus in ['free_tier', 'trial_active', 'paid', 'pending', 'cancelled', 'expired']
       && data.paymentMethodLabel is string && data.paymentMethodLabel.size() <= 80
       && data.lastTransactionId is string && data.lastTransactionId.size() <= 128
       && data.verificationSignature is string && data.verificationSignature.size() <= 160
@@ -495,8 +496,10 @@ service cloud.firestore {
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserSubscription(incoming(), userId)
-        && incoming().plan == 'free_trial'
-        && incoming().status == 'trialing'
+        && (
+          (incoming().plan == 'free' && incoming().status == 'active') ||
+          (incoming().plan == 'free_trial' && incoming().status == 'trialing')
+        )
         && incoming().priceUsd == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;

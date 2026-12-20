@@ -123,9 +123,10 @@ export async function getOrCreateUserSubscription(uid: string): Promise<UserSubs
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const data = snap.data() as UserSubscription;
-      // Check if trial or non-renewing subscription expired
+      // Check if trial or non-renewing paid subscription expired
       const expMs = new Date(data.expiresAtIso).getTime();
       if (
+        data.plan !== 'free' &&
         !Number.isNaN(expMs) &&
         Date.now() > expMs &&
         data.status !== 'expired' &&
@@ -142,19 +143,19 @@ export async function getOrCreateUserSubscription(uid: string): Promise<UserSubs
     }
 
     const now = new Date();
-    const expires = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-    const initialTrial = {
+    const farFuture = new Date(now.getTime() + 3650 * 24 * 60 * 60 * 1000);
+    const initialFree = {
       uid,
-      plan: 'free_trial' as const,
-      status: 'trialing' as const,
+      plan: 'free' as const,
+      status: 'active' as const,
       priceUsd: 0,
-      billingCycle: 'trial' as const,
+      billingCycle: 'free' as const,
       activatedAtIso: now.toISOString(),
-      expiresAtIso: expires.toISOString(),
+      expiresAtIso: farFuture.toISOString(),
       autoRenew: false,
       autoRenewConsentAtIso: '',
-      paymentStatus: 'trial_active' as const,
-      paymentMethodLabel: '30-Day Free Trial (No card required)',
+      paymentStatus: 'free_tier' as const,
+      paymentMethodLabel: 'Free Tier (Up to 10 Contacts)',
       lastTransactionId: '',
       verificationSignature: '',
       renewalReminderDaysBefore: 5,
@@ -162,7 +163,7 @@ export async function getOrCreateUserSubscription(uid: string): Promise<UserSubs
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    await setDoc(ref, initialTrial);
+    await setDoc(ref, initialFree);
     const created = await getDoc(ref);
     return created.data() as UserSubscription;
   } catch (err) {

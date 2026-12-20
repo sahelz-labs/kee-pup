@@ -559,7 +559,11 @@ async function isUserSubscriptionActive(uid: string): Promise<boolean> {
       subscriptionStatusCache.set(uid, { active: true, checkedAt: Date.now() });
       return true;
     }
-    const data = snap.data() as { status?: string; expiresAtIso?: string };
+    const data = snap.data() as { plan?: string; status?: string; expiresAtIso?: string };
+    if (data.plan === 'free') {
+      subscriptionStatusCache.set(uid, { active: false, checkedAt: Date.now() });
+      return false;
+    }
     const expiresAtMs = data.expiresAtIso ? new Date(data.expiresAtIso).getTime() : 0;
     const notExpired = Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
     const active =
@@ -1019,7 +1023,7 @@ setInterval(() => {
   for (const [key, bucket] of aiRateBuckets) {
     if (bucket.resetAt <= now) aiRateBuckets.delete(key);
   }
-}, AI_RATE_WINDOW_MS).unref();
+}, AI_RATE_WINDOW_MS);
 
 async function deleteQueryInBatches(query: Query): Promise<void> {
   if (!adminDb) return;

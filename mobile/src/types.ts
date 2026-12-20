@@ -70,7 +70,7 @@ export interface SpecialOccasion {
 
 export interface UserSubscription {
   uid: string;
-  plan: 'free_trial' | 'monthly' | 'annual';
+  plan: 'free' | 'free_trial' | 'monthly' | 'annual';
   status: 'trialing' | 'active' | 'cancelled' | 'expired';
   priceUsd: number;
   billingCycle: string;

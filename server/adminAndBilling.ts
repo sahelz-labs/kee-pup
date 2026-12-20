@@ -52,20 +52,20 @@ export interface BillingConfig {
 
 export const DEFAULT_BILLING_CONFIG: BillingConfig = {
   currency: 'USD',
-  trialDays: 30,
+  trialDays: 7,
   monthlyPriceUsd: 1.5,
   annualPriceUsd: 12.0,
-  trialLabel: 'Free Trial',
+  trialLabel: '7-Day Pro Trial',
   monthlyLabel: 'Monthly',
   annualLabel: 'Annual',
-  trialDescription: 'Try every AI & reminder feature with zero commitment.',
-  monthlyDescription: 'Flexible month-to-month access after your trial.',
+  trialDescription: 'Add your card to unlock all AI & automation features free for 7 days. Auto-renews after trial unless cancelled.',
+  monthlyDescription: 'Flexible month-to-month access with full AI & automation.',
   annualDescription: 'Best value for staying consistent all year round.',
   trialPoints: [
-    'Full Personal & Business workspaces',
-    'AI agent, voice briefings & camera scan',
-    '120-template message library',
-    'No card required to start',
+    'Full AI Agent, Camera Scan & Voice Briefings',
+    'Automated email, webhook & annual triggers',
+    'Unlimited contacts & out-of-app push alerts',
+    'Cancel anytime before day 7 or stay on Free',
   ],
   monthlyPoints: [
     'Unlimited contacts & special occasions',
@@ -389,6 +389,134 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
     };
   }
 
+  async function sendActivityEmail(params: {
+    to: string;
+    subject: string;
+    heading: string;
+    body: string;
+  }): Promise<boolean> {
+    const apiKey = (process.env.RESEND_API_KEY || '').trim();
+    if (!apiKey || !params.to) return false;
+    try {
+      const from = (process.env.RESEND_FROM_EMAIL || '').trim() || 'Kee Pup <onboarding@resend.dev>';
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [params.to],
+          subject: params.subject,
+          text: `${params.heading}\n\n${params.body}\n\n— Kee Pup by Sahelz Labs`,
+          html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px"><h2 style="color:#0f766e;margin-top:0">${params.heading}</h2><p style="color:#334155;line-height:1.6">${params.body.replace(/\n/g, '<br/>')}</p><hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0"/><p style="color:#64748b;font-size:12px">Kee Pup · Sahelz Labs</p></div>`,
+        }),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function processDueTrialChargesLoop() {
+    if (!adminDb) return;
+    const flwKey = (process.env.FLW_SECRET_KEY || '').trim();
+    const nowMs = Date.now();
+    try {
+      const snap = await adminDb
+        .collection('subscriptions')
+        .where('plan', '==', 'free_trial')
+        .where('status', '==', 'trialing')
+        .get();
+      const cfg = await getBillingConfig(adminDb);
+      for (const d of snap.docs) {
+        const sub = d.data() as Record<string, unknown>;
+        const expMs = typeof sub.expiresAtIso === 'string' ? new Date(sub.expiresAtIso).getTime() : 0;
+        if (!Number.isFinite(expMs) || expMs > nowMs) continue;
+
+        const uid = d.id;
+        const targetPlan = sub.trialAutoChargePlan === 'annual' ? 'annual' : 'monthly';
+        const tokenSnap = await adminDb.collection('billing_tokens').doc(uid).get();
+        const tokenData = tokenSnap.exists ? (tokenSnap.data() as Record<string, unknown>) : null;
+        const flwToken = typeof tokenData?.flwToken === 'string' ? tokenData.flwToken : '';
+        const userEmail = typeof tokenData?.email === 'string' ? tokenData.email : '';
+
+        if (sub.autoRenew && flwToken && flwKey) {
+          const amountUsd = targetPlan === 'annual' ? cfg.annualPriceUsd : cfg.monthlyPriceUsd;
+          const chargeResp = await fetch('https://api.flutterwave.com/v3/tokenized-charges', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${flwKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              token: flwToken,
+              currency: 'USD',
+              amount: amountUsd,
+              email: userEmail || 'customer@keepup.app',
+              tx_ref: `kp_auto_${targetPlan}_${uid}_${nowMs}`,
+              narration: `Kee Pup ${targetPlan} auto-charge after trial`,
+            }),
+          });
+          const chargeData = (await chargeResp.json().catch(() => ({}))) as {
+            status?: string;
+            data?: { id?: number; status?: string };
+          };
+          if (chargeResp.ok && chargeData.status === 'success' && chargeData.data?.status === 'successful') {
+            await activateSubscriptionOnServer({
+              uid,
+              plan: targetPlan,
+              status: 'active',
+              priceUsd: amountUsd,
+              durationDays: targetPlan === 'annual' ? 365 : 30,
+              autoRenew: true,
+              paymentMethodLabel: `Saved Card •••• ${String(sub.cardLast4 || '****')}`,
+              transactionId: `flw_tok_${chargeData.data.id || nowMs}`,
+              verificationMode: 'flutterwave_live',
+              recordTransaction: true,
+            });
+            await sendActivityEmail({
+              to: userEmail,
+              subject: `Kee Pup ${targetPlan === 'annual' ? 'Annual' : 'Monthly'} Plan Activated`,
+              heading: 'Your trial ended & your Pro plan is now active',
+              body: `We charged $${amountUsd.toFixed(2)} USD to your saved card ending in ${String(sub.cardLast4 || '****')}. Thank you for choosing Kee Pup!`,
+            });
+            continue;
+          }
+        }
+
+        // Otherwise downgrade to Free tier cleanly
+        await d.ref.set(
+          {
+            plan: 'free',
+            status: 'active',
+            priceUsd: 0,
+            billingCycle: 'free',
+            autoRenew: false,
+            paymentStatus: 'free_tier',
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true },
+        );
+        if (userEmail) {
+          await sendActivityEmail({
+            to: userEmail,
+            subject: 'Your Kee Pup Trial Ended — Switched to Free Tier',
+            heading: 'Your Pro trial has ended',
+            body: 'Your account is now on the Kee Pup Free plan (up to 10 contacts). You can upgrade anytime in Settings → Subscription.',
+          });
+        }
+      }
+    } catch {
+      // Non-fatal cron tick
+    }
+  }
+
+  setInterval(() => {
+    void processDueTrialChargesLoop();
+  }, 30 * 60 * 1000);
+
   // =========================================================================
   // PUBLIC CONFIG & VISITOR ANALYTICS
   // =========================================================================
@@ -496,10 +624,11 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           return;
         }
 
-        const { plan, autoRenew = true, originUrl } = req.body as {
+        const { plan, autoRenew = true, originUrl, mode = 'paid' } = req.body as {
           plan?: 'monthly' | 'annual';
           autoRenew?: boolean;
           originUrl?: string;
+          mode?: 'paid' | 'trial';
         };
         if (plan !== 'monthly' && plan !== 'annual') {
           res.status(400).json({ error: 'Plan must be monthly or annual.' });
@@ -507,7 +636,12 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
         }
 
         const cfg = await getBillingConfig(adminDb);
-        const amountUsd = plan === 'annual' ? cfg.annualPriceUsd : cfg.monthlyPriceUsd;
+        const isTrialSetup = mode === 'trial';
+        const amountUsd = isTrialSetup
+          ? 0.5
+          : plan === 'annual'
+            ? cfg.annualPriceUsd
+            : cfg.monthlyPriceUsd;
         const appOrigin = (
           originUrl ||
           process.env.APP_URL ||
@@ -515,7 +649,7 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
         ).replace(/\/$/, '');
 
         const uid = req.authUser!.uid;
-        const txRef = `kp_${plan}_${uid}_${Date.now()}`;
+        const txRef = `kp_${isTrialSetup ? 'trial' : plan}_${uid}_${Date.now()}`;
 
         const flwResp = await fetch('https://api.flutterwave.com/v3/payments', {
           method: 'POST',
@@ -527,7 +661,7 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
             tx_ref: txRef,
             amount: amountUsd,
             currency: 'USD',
-            redirect_url: `${appOrigin}/app?flw_plan=${plan}&auto_renew=${autoRenew ? '1' : '0'}`,
+            redirect_url: `${appOrigin}/app?flw_plan=${plan}&flw_mode=${isTrialSetup ? 'trial' : 'paid'}&auto_renew=${autoRenew ? '1' : '0'}`,
             customer: {
               email: req.authUser!.email || 'customer@keepup.app',
               name: req.authUser!.email?.split('@')[0] || 'Kee Pup User',
@@ -535,12 +669,14 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
             meta: {
               uid,
               plan,
+              mode: isTrialSetup ? 'trial' : 'paid',
               autoRenew: Boolean(autoRenew),
             },
             customizations: {
-              title: 'Kee Pup Subscription',
-              description:
-                plan === 'annual'
+              title: isTrialSetup ? `Kee Pup ${cfg.trialDays}-Day Pro Trial` : 'Kee Pup Subscription',
+              description: isTrialSetup
+                ? `$0.50 card check to start ${cfg.trialDays}-day free trial (then $${(plan === 'annual' ? cfg.annualPriceUsd : cfg.monthlyPriceUsd).toFixed(2)}/${plan === 'annual' ? 'yr' : 'mo'})`
+                : plan === 'annual'
                   ? `${cfg.annualLabel} Plan ($${amountUsd.toFixed(2)} USD / yr)`
                   : `${cfg.monthlyLabel} Plan ($${amountUsd.toFixed(2)} USD / mo)`,
             },
@@ -583,11 +719,13 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           autoRenew = true,
           flwTransactionId = '',
           flwTxRef = '',
+          mode = 'paid',
         } = req.body as {
           plan?: 'monthly' | 'annual';
           autoRenew?: boolean;
           flwTransactionId?: string;
           flwTxRef?: string;
+          mode?: 'paid' | 'trial';
         };
 
         if (plan !== 'monthly' && plan !== 'annual') {
@@ -596,8 +734,13 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
         }
 
         const cfg = await getBillingConfig(adminDb);
-        const expectedPriceUsd = plan === 'annual' ? cfg.annualPriceUsd : cfg.monthlyPriceUsd;
-        const durationDays = plan === 'annual' ? 365 : 30;
+        const isTrialSetup = mode === 'trial';
+        const expectedPriceUsd = isTrialSetup
+          ? 0.5
+          : plan === 'annual'
+            ? cfg.annualPriceUsd
+            : cfg.monthlyPriceUsd;
+        const durationDays = isTrialSetup ? cfg.trialDays : plan === 'annual' ? 365 : 30;
         const flwKey = (process.env.FLW_SECRET_KEY || '').trim();
 
         let paymentMethodLabel = 'Flutterwave Checkout';
@@ -621,8 +764,8 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
               currency?: string;
               amount?: number;
               payment_type?: string;
-              card?: { type?: string; last_4digits?: string };
-              meta?: { uid?: string };
+              card?: { type?: string; last_4digits?: string; token?: string };
+              meta?: { uid?: string; mode?: string };
             };
           };
 
@@ -647,6 +790,9 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           }
 
           verificationMode = 'flutterwave_live';
+          if (tx.card?.token) {
+            (req as unknown as { _flwCardToken?: string })._flwCardToken = tx.card.token;
+          }
           paymentMethodLabel = tx.card?.last_4digits
             ? `${tx.card.type || 'Card'} ending in ${tx.card.last_4digits}`
             : `Flutterwave (${tx.payment_type || 'USD'})`;
@@ -693,6 +839,73 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           transactionId = `tx_dev_${crypto.randomUUID().replace(/-/g, '')}`;
         }
 
+        if (isTrialSetup && adminDb) {
+          const nowIso = new Date().toISOString();
+          const trialExpIso = new Date(Date.now() + cfg.trialDays * 24 * 60 * 60 * 1000).toISOString();
+          const cardLast4 = paymentMethodLabel.match(/\d{4}$/)?.[0] || '';
+          const flwToken = typeof (req as unknown as { _flwCardToken?: string })._flwCardToken === 'string'
+            ? (req as unknown as { _flwCardToken?: string })._flwCardToken
+            : '';
+
+          const trialSub = {
+            uid,
+            plan: 'free_trial',
+            status: 'trialing',
+            priceUsd: 0,
+            billingCycle: 'trial',
+            activatedAtIso: nowIso,
+            expiresAtIso: trialExpIso,
+            autoRenew: Boolean(autoRenew),
+            autoRenewConsentAtIso: autoRenew ? nowIso : '',
+            paymentStatus: 'trial_active',
+            paymentMethodLabel,
+            lastTransactionId: transactionId,
+            verificationSignature: crypto
+              .createHmac('sha256', subscriptionSigningKey)
+              .update(`${uid}:free_trial:${transactionId}:${nowIso}`)
+              .digest('hex'),
+            renewalReminderDaysBefore: 2,
+            dismissedNoticeForPeriod: '',
+            trialAutoChargePlan: plan,
+            cardLast4,
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          await adminDb.collection('subscriptions').doc(uid).set(trialSub, { merge: true });
+          if (flwToken) {
+            await adminDb.collection('billing_tokens').doc(uid).set({
+              uid,
+              email: req.authUser!.email || '',
+              flwToken,
+              cardLast4,
+              targetPlan: plan,
+              updatedAtIso: nowIso,
+            });
+          }
+          await sendActivityEmail({
+            to: req.authUser!.email || '',
+            subject: `Your ${cfg.trialDays}-Day Kee Pup Pro Trial Started`,
+            heading: `${cfg.trialDays}-Day Pro Trial Activated`,
+            body: `Your card ending in ${cardLast4 || '****'} was verified. Enjoy unlimited contacts, AI Agent, Camera Scan, Voice Briefings, and automated triggers for ${cfg.trialDays} days (until ${trialExpIso.slice(0, 10)}). Cancel anytime before then to switch to Free without further charges.`,
+          });
+          res.json({
+            verified: true,
+            verificationMode,
+            plan: 'free_trial',
+            priceUsd: 0,
+            billingCycle: 'trial',
+            activatedAtIso: nowIso,
+            expiresAtIso: trialExpIso,
+            autoRenew: Boolean(autoRenew),
+            autoRenewConsentAtIso: autoRenew ? nowIso : '',
+            paymentStatus: 'trial_active',
+            paymentMethodLabel,
+            transactionId,
+            verificationSignature: trialSub.verificationSignature,
+            subscription: trialSub,
+          });
+          return;
+        }
+
         const result = await activateSubscriptionOnServer({
           uid,
           plan,
@@ -704,6 +917,13 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           transactionId,
           verificationMode,
           recordTransaction: true,
+        });
+
+        await sendActivityEmail({
+          to: req.authUser!.email || '',
+          subject: `Kee Pup ${plan === 'annual' ? 'Annual' : 'Monthly'} Plan Receipt ($${expectedPriceUsd.toFixed(2)} USD)`,
+          heading: 'Payment Confirmed — Pro Plan Active',
+          body: `Thank you! Your ${plan === 'annual' ? 'Annual' : 'Monthly'} plan ($${expectedPriceUsd.toFixed(2)} USD) is active until ${String(result.subscription.expiresAtIso).slice(0, 10)}. Receipt ID: ${transactionId}.`,
         });
 
         res.json({
@@ -1625,6 +1845,20 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
       res.json({ ok: true });
     },
   );
+
+  // User activity email notifications via Resend
+  app.post('/api/notifications/activity-email', requireFirebaseUser, async (req: AdminRequest, res) => {
+    const to = req.authUser?.email;
+    if (!to) {
+      res.status(400).json({ error: 'Verified email required.' });
+      return;
+    }
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.slice(0, 140) : 'Kee Pup Activity';
+    const heading = typeof req.body?.heading === 'string' ? req.body.heading.slice(0, 160) : subject;
+    const body = typeof req.body?.body === 'string' ? req.body.body.slice(0, 2000) : '';
+    const sent = await sendActivityEmail({ to, subject, heading, body });
+    res.json({ ok: true, sent });
+  });
 
   app.post('/api/subscription/redeem-promo', requireFirebaseUser, async (req: AdminRequest, res) => {
     try {

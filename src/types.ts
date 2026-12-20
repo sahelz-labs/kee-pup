@@ -186,16 +186,18 @@ export interface ScheduledTrigger {
   updatedAt?: unknown;
 }
 
-export type SubscriptionPlanId = 'free_trial' | 'monthly' | 'annual';
+export type SubscriptionPlanId = 'free' | 'free_trial' | 'monthly' | 'annual';
 export type SubscriptionStatus = 'trialing' | 'active' | 'cancelled' | 'expired';
-export type PaymentStatus = 'trial_active' | 'paid' | 'pending' | 'cancelled' | 'expired';
+export type PaymentStatus = 'free_tier' | 'trial_active' | 'paid' | 'pending' | 'cancelled' | 'expired';
 
 export interface UserSubscription {
   uid: string;
   plan: SubscriptionPlanId;
   status: SubscriptionStatus;
   priceUsd: number;
-  billingCycle: 'trial' | 'monthly' | 'annual';
+  billingCycle: 'free' | 'trial' | 'monthly' | 'annual';
+  trialAutoChargePlan?: 'monthly' | 'annual';
+  cardLast4?: string;
   activatedAtIso: string;
   expiresAtIso: string;
   autoRenew: boolean;

@@ -90,22 +90,22 @@ export async function ensureFreeTrial(uid: string): Promise<UserSubscription> {
     return snap.data() as UserSubscription;
   }
   const now = new Date();
-  const exp = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-  const trial: UserSubscription = {
+  const farFuture = new Date(now.getTime() + 3650 * 24 * 60 * 60 * 1000);
+  const freeSub: UserSubscription = {
     uid,
-    plan: 'free_trial',
-    status: 'trialing',
+    plan: 'free',
+    status: 'active',
     priceUsd: 0,
-    billingCycle: '30 days',
-    expiresAtIso: exp.toISOString(),
+    billingCycle: 'free',
+    expiresAtIso: farFuture.toISOString(),
     autoRenew: false,
   };
   await setDoc(ref, {
-    ...trial,
+    ...freeSub,
     activatedAtIso: now.toISOString(),
     autoRenewConsentAtIso: '',
-    paymentStatus: 'trial_active',
-    paymentMethodLabel: '30-Day Free Trial',
+    paymentStatus: 'free_tier',
+    paymentMethodLabel: 'Free Tier (Up to 10 Contacts)',
     lastTransactionId: '',
     verificationSignature: '',
     renewalReminderDaysBefore: 5,
@@ -113,7 +113,7 @@ export async function ensureFreeTrial(uid: string): Promise<UserSubscription> {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-  return trial;
+  return freeSub;
 }
 
 export async function loadWorkspace(uid: string) {

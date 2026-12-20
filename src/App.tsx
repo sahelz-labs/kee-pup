@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useDynamicTheme } from './hooks/useTheme';
+import { InteractiveWalkthrough } from './components/InteractiveWalkthrough';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -55,6 +56,7 @@ import {
   removeTriggerFromServer,
   syncOccasionRemindersWithServer,
   syncTriggersWithServer,
+  sendActivityEmail,
   verifySubscriptionPayment,
   type ServerCapabilities,
   type VerifiedSubscriptionPayment,
@@ -145,6 +147,7 @@ function KeePupShell() {
   const [hasAutoPlayedBriefing, setHasAutoPlayedBriefing] = useState(false);
   const [markImgFailed, setMarkImgFailed] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('keepup_sidebar_collapsed') === '1';
@@ -299,6 +302,13 @@ function KeePupShell() {
         setScheduledTriggers(data.scheduledTriggers);
         setTransactions(data.transactions);
         setActivities(data.activities);
+        try {
+          if (!localStorage.getItem(`keepup_walkthrough_done_${firebaseUser.uid}`)) {
+            setWalkthroughOpen(true);
+          }
+        } catch {
+          // ignore
+        }
 
         // Handle Flutterwave Checkout return URL if present
         const params = new URLSearchParams(window.location.search);
@@ -306,6 +316,7 @@ function KeePupShell() {
         const flwTransactionId = params.get('transaction_id');
         const flwTxRef = params.get('tx_ref') || '';
         const returnPlan = params.get('flw_plan') || params.get('plan');
+        const returnMode = params.get('flw_mode') === 'trial' ? 'trial' : 'paid';
         const returnAutoRenew = params.get('auto_renew') !== '0';
         if (
           flwTransactionId &&
@@ -318,6 +329,7 @@ function KeePupShell() {
               autoRenew: returnAutoRenew,
               flwTransactionId,
               flwTxRef,
+              mode: returnMode,
             });
             if (verified.subscription) {
               setSubscription(verified.subscription as unknown as UserSubscription);
@@ -538,11 +550,26 @@ function KeePupShell() {
   const handleCreatePersonal = async (
     payload: Parameters<typeof createPersonalContactWithOccasion>[1],
   ) => {
+    if (
+      subscription?.plan === 'free' &&
+      personalContacts.length + businessContacts.length >= 10
+    ) {
+      setFocusSubscription(true);
+      setActiveSection('settings');
+      throw new Error(
+        'Free plan includes up to 10 contacts. Start your Pro Trial or upgrade in Settings → Subscription for unlimited contacts.',
+      );
+    }
     const { contact } = await createPersonalContactWithOccasion(user.uid, {
       ...payload,
       reminderDaysBefore: profile.reminderDaysBefore,
       preferredChannel: profile.defaultPersonalChannel,
       autoSend: profile.autoSendEnabled,
+    });
+    void sendActivityEmail({
+      subject: `Kee Pup: Saved ${payload.name} to Personal Contacts`,
+      heading: 'New Personal Contact Added',
+      body: `You added ${payload.name} (${payload.relationship || 'Friend'}) with date ${payload.importantDate}. Kee Pup will remind you ${profile.reminderDaysBefore} days ahead.`,
     });
     await refreshWorkspace(user.uid);
     return contact.id;
@@ -551,11 +578,26 @@ function KeePupShell() {
   const handleCreateBusiness = async (
     payload: Parameters<typeof createBusinessContactWithOccasion>[1],
   ) => {
+    if (
+      subscription?.plan === 'free' &&
+      personalContacts.length + businessContacts.length >= 10
+    ) {
+      setFocusSubscription(true);
+      setActiveSection('settings');
+      throw new Error(
+        'Free plan includes up to 10 contacts. Start your Pro Trial or upgrade in Settings → Subscription for unlimited contacts.',
+      );
+    }
     const { contact } = await createBusinessContactWithOccasion(user.uid, {
       ...payload,
       reminderDaysBefore: profile.reminderDaysBefore,
       preferredChannel: profile.defaultBusinessChannel,
       autoSend: profile.autoSendEnabled,
+    });
+    void sendActivityEmail({
+      subject: `Kee Pup: Saved ${payload.name} to Business Contacts`,
+      heading: 'New Business Contact Added',
+      body: `You added ${payload.name} (${payload.businessName || payload.relationship || 'Client'}) with milestone date ${payload.importantDate}.`,
     });
     await refreshWorkspace(user.uid);
     return contact.id;
@@ -1100,6 +1142,7 @@ function KeePupShell() {
               onDevicesCountChange={(count) =>
                 setCapabilities((prev) => ({ ...prev, subscribedDevicesCount: count }))
               }
+              onReplayWalkthrough={() => setWalkthroughOpen(true)}
             />
           )}
         </main>
@@ -1148,6 +1191,19 @@ function KeePupShell() {
       />
 
       <OfflineIndicator />
+
+      <InteractiveWalkthrough
+        open={walkthroughOpen}
+        onNavigate={(sec) => setActiveSection(sec)}
+        onClose={() => {
+          setWalkthroughOpen(false);
+          try {
+            localStorage.setItem(`keepup_walkthrough_done_${user.uid}`, '1');
+          } catch {
+            // ignore
+          }
+        }}
+      />
 
       {/* Mobile Bottom Dock (Home · Contacts · Center + Orb · Calendar · More) */}
       <nav

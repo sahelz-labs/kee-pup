@@ -107,17 +107,17 @@ const WORKSPACE_MODES = {
 
 const PLANS = [
   {
-    name: 'Free Trial',
+    name: 'Free & 7-Day Pro Trial',
     price: '$0',
-    cadence: '30 days',
-    description: 'Try every AI & reminder feature with zero commitment.',
+    cadence: 'Forever Free',
+    description: 'Stay Free up to 10 contacts, or add a card for a 7-day Pro Trial.',
     points: [
-      'Full Personal & Business workspaces',
-      'AI agent, voice briefings & camera scan',
-      '120-template message library',
-      'No card required to start',
+      'Free: Up to 10 contacts & manual Calendar wishes',
+      'Pro Trial (Card): AI Agent, Camera Scan & Voice',
+      'Automated email, webhook & annual triggers',
+      'Cancel before day 7 to stay on Free forever',
     ],
-    cta: 'Start 30-day free trial',
+    cta: 'Start Free or 7-Day Trial',
     highlight: false,
   },
   {
@@ -272,12 +272,12 @@ const LandingPage: React.FC = () => {
   const effectivePlans = liveConfig
     ? [
         {
-          name: 'Free Trial',
+          name: `Free & ${liveConfig.trialDays}-Day Pro Trial`,
           price: '$0',
-          cadence: `${liveConfig.trialDays} days`,
-          description: PLANS[0].description,
-          points: PLANS[0].points,
-          cta: `Start ${liveConfig.trialDays}-day free trial`,
+          cadence: 'Forever Free',
+          description: liveConfig.trialDescription || PLANS[0].description,
+          points: liveConfig.trialPoints?.length ? liveConfig.trialPoints : PLANS[0].points,
+          cta: `Start Free or ${liveConfig.trialDays}-Day Trial`,
           highlight: false,
         },
         {

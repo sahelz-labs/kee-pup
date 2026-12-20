@@ -37,6 +37,7 @@ interface SettingsViewProps {
   onSignOut: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
   onDevicesCountChange?: (count: number) => void;
+  onReplayWalkthrough?: () => void;
 }
 
 const VOICES: { id: VoiceName; label: string }[] = [
@@ -60,6 +61,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSignOut,
   onDeleteAccount,
   onDevicesCountChange,
+  onReplayWalkthrough,
 }) => {
   const [categoryMode, setCategoryMode] = useState<CategoryMode>(profile.categoryMode);
   const [voiceBriefingEnabled, setVoiceBriefingEnabled] = useState(profile.voiceBriefingEnabled);
@@ -324,6 +326,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               Detect Device
             </button>
+          </div>
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Interactive App Tour
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Step-by-step walkthrough of Dashboard, Contacts, AI Agent, Occasions &amp; Triggers.
+              </p>
+            </div>
+            {onReplayWalkthrough && (
+              <button
+                type="button"
+                onClick={onReplayWalkthrough}
+                className="px-4 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 cursor-pointer"
+              >
+                Replay Walkthrough
+              </button>
+            )}
           </div>
         </section>
 

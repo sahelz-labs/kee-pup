@@ -108,6 +108,7 @@ export async function removeTriggerFromServer(triggerId: string): Promise<void> 
 export async function createFlutterwaveCheckoutSession(params: {
   plan: 'monthly' | 'annual';
   autoRenew: boolean;
+  mode?: 'paid' | 'trial';
 }): Promise<{ flutterwaveConfigured: boolean; url?: string; txRef?: string }> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/subscription/create-flutterwave-session', {
@@ -148,6 +149,7 @@ export async function verifySubscriptionPayment(params: {
   autoRenew: boolean;
   flwTransactionId?: string;
   flwTxRef?: string;
+  mode?: 'paid' | 'trial';
 }): Promise<VerifiedSubscriptionPayment> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/subscription/verify-payment', {
@@ -179,4 +181,21 @@ export async function redeemPromoCode(code: string): Promise<{
     throw new Error(data.error || 'Unable to redeem promo code.');
   }
   return data as { ok: boolean; code: string; bonusDays: number; expiresAtIso: string };
+}
+
+export async function sendActivityEmail(params: {
+  subject: string;
+  heading: string;
+  body: string;
+}): Promise<void> {
+  try {
+    const headers = await getAuthHeaders();
+    await fetch('/api/notifications/activity-email', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+  } catch {
+    // Non-fatal email notification
+  }
 }

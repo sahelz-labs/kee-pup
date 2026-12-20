@@ -61,6 +61,7 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
   onUpdateSubscription,
 }) => {
   const [checkoutPlan, setCheckoutPlan] = useState<'monthly' | 'annual' | null>(null);
+  const [checkoutMode, setCheckoutMode] = useState<'paid' | 'trial'>('paid');
   const [liveConfig, setLiveConfig] = useState<PublicBillingConfig | null>(null);
   const [consentAutoRenew, setConsentAutoRenew] = useState(true);
   const [processing, setProcessing] = useState(false);
@@ -102,6 +103,7 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
     });
   }, []);
 
+  const trialDays = liveConfig?.trialDays ?? 7;
   const monthlyPrice = liveConfig?.monthlyPriceUsd ?? 1.5;
   const annualPrice = liveConfig?.annualPriceUsd ?? 12.0;
 
@@ -113,8 +115,9 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
     subscription.dismissedNoticeForPeriod !== periodKey &&
     (isExpired || daysRemaining <= noticeWindow);
 
-  const openCheckout = (plan: 'monthly' | 'annual') => {
+  const openCheckout = (plan: 'monthly' | 'annual', mode: 'paid' | 'trial' = 'paid') => {
     setCheckoutPlan(plan);
+    setCheckoutMode(mode);
     setConsentAutoRenew(true);
     setCheckoutError(null);
   };
@@ -127,6 +130,7 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
       const session = await createFlutterwaveCheckoutSession({
         plan: checkoutPlan,
         autoRenew: consentAutoRenew,
+        mode: checkoutMode,
       });
       if (session.flutterwaveConfigured && session.url) {
         window.location.href = session.url;
@@ -444,16 +448,20 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
 
       {/* Pricing Plans Comparison Grid */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {/* Free Trial */}
+        {/* Free Forever & Card-Verified Pro Trial */}
         <div
           className={`bg-white rounded-xl p-6 border flex flex-col justify-between gap-5 ${
-            subscription.plan === 'free_trial' ? 'border-slate-900' : 'border-slate-200'
+            subscription.plan === 'free' || subscription.plan === 'free_trial'
+              ? 'border-slate-900'
+              : 'border-slate-200'
           }`}
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-base font-bold text-slate-900">Free Trial</h3>
-              {subscription.plan === 'free_trial' && (
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Free &amp; {trialDays}-Day Pro Trial
+              </h3>
+              {(subscription.plan === 'free' || subscription.plan === 'free_trial') && (
                 <span className="text-[11px] font-semibold text-teal-700">Current Plan</span>
               )}
             </div>
@@ -461,36 +469,48 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
               <span className="font-display text-3xl font-bold text-slate-900 tabular-nums">
                 $0
               </span>
-              <span className="text-xs text-slate-500 ml-1.5">/ 30 days</span>
+              <span className="text-xs text-slate-500 ml-1.5">
+                Forever Free · or {trialDays}-day Pro trial w/ card
+              </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Automatically activated for every new account. Full access for 30 days with zero card
-              required.
+              Stay on Free forever (up to 10 contacts), or add your card to unlock all AI &amp;
+              automation features free for {trialDays} days.
             </p>
             <ul className="space-y-2 text-xs text-slate-700 pt-2 border-t border-slate-100">
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>Personal &amp; Business spreadsheet tables</span>
+                <span>Free: Up to 10 contacts, Calendar &amp; CSV export</span>
               </li>
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>All 120 Special Messages templates</span>
+                <span>Pro Trial ({trialDays}d): AI Agent, Camera Scan &amp; Voice</span>
               </li>
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>AI Voice Agent &amp; Auto-Trigger scheduling</span>
+                <span>Cancel before day {trialDays} to stay on Free</span>
               </li>
             </ul>
           </div>
 
           <div className="pt-2">
-            <div className="w-full py-2.5 text-center text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg">
-              {subscription.plan === 'free_trial'
-                ? isExpired
-                  ? '30-Day Trial Ended'
-                  : `Active · ${daysRemaining} days left`
-                : 'Starter Trial Included'}
-            </div>
+            {subscription.plan === 'free' ? (
+              <button
+                type="button"
+                onClick={() => openCheckout('monthly', 'trial')}
+                className="w-full py-2.5 px-4 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-300 rounded-lg hover:bg-teal-100 cursor-pointer"
+              >
+                Start {trialDays}-Day Pro Trial (Add Card)
+              </button>
+            ) : (
+              <div className="w-full py-2.5 text-center text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg">
+                {subscription.plan === 'free_trial'
+                  ? isExpired
+                    ? `${trialDays}-Day Trial Ended`
+                    : `Trial Active · ${daysRemaining} days left`
+                  : 'Free Tier Included'}
+              </div>
+            )}
           </div>
         </div>
 
@@ -675,9 +695,11 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
                     : 'Flexible Monthly Billing'}
                 </p>
                 <h3 className="font-display text-lg font-bold text-slate-900">
-                  {checkoutPlan === 'annual'
-                    ? `Upgrade to Annual ($${annualPrice.toFixed(2)} / 1 year)`
-                    : `Subscribe Monthly ($${monthlyPrice.toFixed(2)} / 1 month)`}
+                  {checkoutMode === 'trial'
+                    ? `Start ${trialDays}-Day Pro Trial ($0.50 card check)`
+                    : checkoutPlan === 'annual'
+                      ? `Upgrade to Annual ($${annualPrice.toFixed(2)} / 1 year)`
+                      : `Subscribe Monthly ($${monthlyPrice.toFixed(2)} / 1 month)`}
                 </h3>
               </div>
               <button
@@ -703,7 +725,7 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
                   </p>
                 </div>
                 <p className="font-display text-2xl font-bold text-slate-900 tabular-nums">
-                  ${checkoutPlan === 'annual' ? annualPrice.toFixed(2) : monthlyPrice.toFixed(2)}
+                  ${checkoutMode === 'trial' ? '0.50' : checkoutPlan === 'annual' ? annualPrice.toFixed(2) : monthlyPrice.toFixed(2)}
                 </p>
               </div>
 
@@ -759,9 +781,11 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
                   <span>
                     {processing
                       ? 'Connecting to Flutterwave...'
-                      : checkoutPlan === 'annual'
-                        ? `Pay $${annualPrice.toFixed(2)} via Flutterwave`
-                        : `Pay $${monthlyPrice.toFixed(2)} via Flutterwave`}
+                      : checkoutMode === 'trial'
+                        ? `Verify Card ($0.50) & Start ${trialDays}-Day Trial`
+                        : checkoutPlan === 'annual'
+                          ? `Pay $${annualPrice.toFixed(2)} via Flutterwave`
+                          : `Pay $${monthlyPrice.toFixed(2)} via Flutterwave`}
                   </span>
                 </button>
               </div>
