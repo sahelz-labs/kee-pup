@@ -13,6 +13,7 @@ import * as Contacts from 'expo-contacts';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
+import * as Updates from 'expo-updates';
 import * as WebBrowser from 'expo-web-browser';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
@@ -142,6 +143,21 @@ function KeePupNativeApp() {
     const notifSub = Notifications.addNotificationResponseReceivedListener(() => {
       setActiveTab('occasions');
     });
+
+    if (!__DEV__ && Updates.isEnabled) {
+      void (async () => {
+        try {
+          const check = await Updates.checkForUpdateAsync();
+          if (check.isAvailable) {
+            await Updates.fetchUpdateAsync();
+            await Updates.reloadAsync();
+          }
+        } catch {
+          // ignore offline
+        }
+      })();
+    }
+
     return () => notifSub.remove();
   }, []);
 
