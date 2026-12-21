@@ -155,7 +155,7 @@ export async function getOrCreateUserSubscription(uid: string): Promise<UserSubs
       autoRenew: false,
       autoRenewConsentAtIso: '',
       paymentStatus: 'free_tier' as const,
-      paymentMethodLabel: 'Free Tier (Up to 10 Contacts)',
+      paymentMethodLabel: 'Free Forever Plan',
       lastTransactionId: '',
       verificationSignature: '',
       renewalReminderDaysBefore: 5,

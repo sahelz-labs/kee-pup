@@ -31,6 +31,13 @@ export interface PublicBillingConfig {
   androidApkUrl?: string;
   androidApkVersion?: string;
   maintenanceBanner: string;
+  announcementBanner?: string;
+  announcementEnabled?: boolean;
+  heroBadge?: string;
+  heroHeadline?: string;
+  heroSubtitle?: string;
+  heroImageUrl?: string;
+  featureHighlights?: string[];
   aiRateLimitPerMinute: number;
   freeLimits?: FreeTierLimits;
   updatedAtIso: string;

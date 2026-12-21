@@ -155,8 +155,8 @@ export const OutOfAppNotificationsCard: React.FC<OutOfAppNotificationsCardProps>
         <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
           <Smartphone className="w-4 h-4 mt-0.5 shrink-0" />
           <span>
-            Web Push requires a modern browser over HTTPS (or installed to your iOS Home Screen via
-            Safari Share → Add to Home Screen).
+            Out-of-app Web Push requires Chrome, Edge, or Firefox over HTTPS (or use our native
+            Android app for built-in offline local &amp; push notifications).
           </span>
         </div>
       )}

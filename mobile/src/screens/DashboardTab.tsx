@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { Bell, Calendar, Play, Sparkles, Users } from 'lucide-react-native';
+import { ActivityIndicator, ScrollView, Share, Text, TouchableOpacity, View } from 'react-native';
+import { Bell, Calendar, Check, Play, Share2, Sparkles, Users } from 'lucide-react-native';
 import { apiPost } from '../services/api';
 import { playBase64Audio } from '../services/native';
 import type { ThemePalette } from '../theme';
@@ -30,6 +30,10 @@ interface Props {
   palette: ThemePalette;
   profile: UserProfile;
   subscription: UserSubscription | null;
+  publicConfig?: {
+    trialDays?: number;
+    featureHighlights?: string[];
+  } | null;
   personalContacts: PersonalContact[];
   businessContacts: BusinessContact[];
   occasions: SpecialOccasion[];
@@ -44,6 +48,7 @@ export const DashboardTab: React.FC<Props> = ({
   palette,
   profile,
   subscription,
+  publicConfig,
   personalContacts,
   businessContacts,
   occasions,
@@ -55,9 +60,12 @@ export const DashboardTab: React.FC<Props> = ({
 }) => {
   const [playingVoice, setPlayingVoice] = useState(false);
   const [ideasLoading, setIdeasLoading] = useState(false);
-  const [ideas, setIdeas] = useState<string[]>([]);
+  const [insights, setInsights] = useState<
+    Array<{ category: string; contactName: string; title: string; suggestion: string }>
+  >([]);
 
   const hour = new Date().getHours();
+  const partOfDay = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 
   const sortedOccasions = [...occasions]
@@ -67,26 +75,30 @@ export const DashboardTab: React.FC<Props> = ({
   const due2d = sortedOccasions.filter((o) => o.daysUntil <= 2);
   const next14d = sortedOccasions.filter((o) => o.daysUntil <= 14);
   const totalContacts = personalContacts.length + businessContacts.length;
+  const spotlight = sortedOccasions[0];
 
   const handlePlayBriefing = async () => {
     setPlayingVoice(true);
     try {
-      const top = sortedOccasions.slice(0, 4).map((o) => ({
-        title: o.title,
+      const occasionsSummary = sortedOccasions.slice(0, 6).map((o) => ({
         contactName: o.contactName,
+        title: o.title,
+        category: o.category,
         daysUntil: o.daysUntil,
       }));
-      const res = await apiPost<{ audioBase64?: string; mimeType?: string; script?: string }>(
-        '/api/ai/voice-briefing',
-        {
-          displayName: profile.displayName,
-          voiceName: profile.voiceName || 'Kore',
-          upcomingOccasions: top,
-          totalContacts,
-        },
-      );
+      const res = await apiPost<{
+        audioBase64?: string | null;
+        mimeType?: string | null;
+        script?: string;
+        ttsWarning?: string;
+      }>('/api/ai/voice-briefing', {
+        userName: profile.displayName || 'Friend',
+        partOfDay,
+        occasionsSummary,
+        voiceName: profile.voiceName || 'Kore',
+      });
       if (res.audioBase64) {
-        await playBase64Audio(res.audioBase64, res.mimeType || 'audio/mp3');
+        await playBase64Audio(res.audioBase64, res.mimeType || 'audio/mpeg');
       } else if (res.script) {
         onNotice(res.script, 'ok');
       }
@@ -98,15 +110,36 @@ export const DashboardTab: React.FC<Props> = ({
   };
 
   const handleLoadIdeas = async () => {
+    if (totalContacts === 0) {
+      onNotice('Add at least one contact first to unlock personalized follow-up ideas.', 'err');
+      return;
+    }
     setIdeasLoading(true);
     try {
-      const res = await apiPost<{ ideas?: string[] }>('/api/ai/follow-up-ideas', {
-        personalCount: personalContacts.length,
-        businessCount: businessContacts.length,
-        upcomingTitles: sortedOccasions.slice(0, 5).map((o) => o.title),
+      const res = await apiPost<{
+        insights?: Array<{ category: string; contactName: string; title: string; suggestion: string }>;
+      }>('/api/ai/relationship-insights', {
+        personalContacts: personalContacts.slice(0, 10).map((c) => ({
+          name: c.name,
+          relationship: c.relationship,
+          memories: c.memories || '',
+        })),
+        businessContacts: businessContacts.slice(0, 10).map((c) => ({
+          name: c.name,
+          businessName: c.businessName || '',
+          relationship: c.relationship,
+          businessNotes: c.businessNotes || '',
+        })),
+        upcomingOccasions: sortedOccasions.slice(0, 8).map((o) => ({
+          title: o.title,
+          category: o.category,
+          daysUntil: o.daysUntil,
+        })),
       });
-      if (Array.isArray(res.ideas) && res.ideas.length > 0) {
-        setIdeas(res.ideas);
+      if (Array.isArray(res.insights) && res.insights.length > 0) {
+        setInsights(res.insights);
+      } else {
+        onNotice('No new suggestions right now — try adding notes or dates to your contacts.', 'ok');
       }
     } catch (err) {
       onNotice(err instanceof Error ? err.message : 'Could not load AI ideas.', 'err');
@@ -121,7 +154,7 @@ export const DashboardTab: React.FC<Props> = ({
       : subscription?.plan === 'annual'
         ? 'Pro Annual'
         : subscription?.plan === 'free_trial'
-          ? 'Pro Trial'
+          ? `${publicConfig?.trialDays ?? 7}-Day Pro Trial`
           : 'Free Plan';
 
   return (
@@ -141,7 +174,7 @@ export const DashboardTab: React.FC<Props> = ({
         }}
       >
         <Text style={{ color: '#99f6e4', fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>
-          VOICE BRIEFING · {profile.voiceName || 'KORE'}
+          VOICE BRIEFING · {(profile.voiceName || 'Kore').toUpperCase()}
         </Text>
         <Text style={{ color: '#ffffff', fontSize: 22, fontWeight: '900' }}>
           {greeting}, {profile.displayName || 'Friend'}
@@ -184,7 +217,7 @@ export const DashboardTab: React.FC<Props> = ({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-              backgroundColor: 'rgba(255,255,255,0.12)',
+              backgroundColor: 'rgba(255,255,255,0.14)',
               paddingHorizontal: 14,
               paddingVertical: 11,
               borderRadius: 12,
@@ -195,6 +228,68 @@ export const DashboardTab: React.FC<Props> = ({
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Mobile-Exclusive Spotlight Countdown Card */}
+      {spotlight && (
+        <View
+          style={{
+            backgroundColor: palette.card,
+            borderColor: palette.teal,
+            borderWidth: 1.5,
+            borderRadius: 20,
+            padding: 16,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 14,
+          }}
+        >
+          <View
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: 16,
+              backgroundColor: palette.tealSoft,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ color: palette.tealText, fontSize: 18, fontWeight: '900' }}>
+              {spotlight.daysUntil === 0 ? 'NOW' : `${spotlight.daysUntil}d`}
+            </Text>
+            <Text style={{ color: palette.textMuted, fontSize: 9, fontWeight: '700' }}>
+              {spotlight.monthDay}
+            </Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: palette.tealText, fontSize: 10, fontWeight: '800', letterSpacing: 1 }}>
+              NEXT SPOTLIGHT
+            </Text>
+            <Text style={{ color: palette.text, fontSize: 15, fontWeight: '800' }} numberOfLines={1}>
+              {spotlight.title}
+            </Text>
+            <Text style={{ color: palette.textMuted, fontSize: 12 }} numberOfLines={1}>
+              {spotlight.contactName}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() =>
+              void Share.share({
+                message: `Warm wishes for ${spotlight.title}, ${spotlight.contactName}!`,
+              })
+            }
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              backgroundColor: palette.tealSoft,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Share2 size={16} color={palette.teal} />
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Plan Strip */}
       <TouchableOpacity
@@ -350,11 +445,19 @@ export const DashboardTab: React.FC<Props> = ({
             </Text>
           </TouchableOpacity>
         </View>
-        {ideas.length > 0 ? (
-          ideas.map((idea, idx) => (
-            <Text key={idx} style={{ color: palette.textMuted, fontSize: 12, lineHeight: 18 }}>
-              • {idea}
-            </Text>
+        {insights.length > 0 ? (
+          insights.map((item, idx) => (
+            <View
+              key={idx}
+              style={{ backgroundColor: palette.inputBg, borderRadius: 12, padding: 11, gap: 3 }}
+            >
+              <Text style={{ color: palette.tealText, fontSize: 11, fontWeight: '800' }}>
+                {item.contactName} · {item.title}
+              </Text>
+              <Text style={{ color: palette.text, fontSize: 12, lineHeight: 18 }}>
+                {item.suggestion}
+              </Text>
+            </View>
           ))
         ) : (
           <Text style={{ color: palette.textMuted, fontSize: 12, lineHeight: 18 }}>
@@ -362,6 +465,30 @@ export const DashboardTab: React.FC<Props> = ({
           </Text>
         )}
       </View>
+
+      {/* Live Admin-Published Features */}
+      {publicConfig?.featureHighlights && publicConfig.featureHighlights.length > 0 && (
+        <View
+          style={{
+            backgroundColor: palette.card,
+            borderColor: palette.cardBorder,
+            borderWidth: 1,
+            borderRadius: 18,
+            padding: 16,
+            gap: 8,
+          }}
+        >
+          <Text style={{ color: palette.tealText, fontSize: 11, fontWeight: '800', letterSpacing: 1 }}>
+            WHAT KEE PUP CAN DO FOR YOU
+          </Text>
+          {publicConfig.featureHighlights.map((feat) => (
+            <View key={feat} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Check size={14} color={palette.teal} />
+              <Text style={{ color: palette.text, fontSize: 12, flex: 1 }}>{feat}</Text>
+            </View>
+          ))}
+        </View>
+      )}
     </ScrollView>
   );
 };

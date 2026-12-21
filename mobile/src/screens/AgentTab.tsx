@@ -9,10 +9,28 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Send, Sparkles } from 'lucide-react-native';
+import { Send, Sparkles, UserPlus } from 'lucide-react-native';
 import { apiPost } from '../services/api';
 import type { ThemePalette } from '../theme';
-import type { BusinessContact, PersonalContact, SpecialOccasion, UserProfile } from '../types';
+import type {
+  BusinessContact,
+  ContactCategory,
+  PersonalContact,
+  SpecialOccasion,
+  UserProfile,
+} from '../types';
+
+interface ExtractedContact {
+  category: ContactCategory;
+  name: string;
+  businessName?: string;
+  relationship?: string;
+  importantDate?: string;
+  importantDateLabel?: string;
+  notesOrMemories?: string;
+  phone?: string;
+  email?: string;
+}
 
 interface Props {
   palette: ThemePalette;
@@ -20,6 +38,7 @@ interface Props {
   personalContacts: PersonalContact[];
   businessContacts: BusinessContact[];
   occasions: SpecialOccasion[];
+  onSaveExtracted?: (c: ExtractedContact) => Promise<void>;
   onNotice: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
@@ -27,6 +46,7 @@ interface ChatMsg {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  extracted?: ExtractedContact;
 }
 
 export const AgentTab: React.FC<Props> = ({
@@ -35,15 +55,17 @@ export const AgentTab: React.FC<Props> = ({
   personalContacts,
   businessContacts,
   occasions,
+  onSaveExtracted,
   onNotice,
 }) => {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [savingId, setSavingId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      text: `Hi ${profile.displayName || 'there'}! I am your Kee Pup AI companion. Ask me about upcoming occasions, gift ideas, or personalized messages for your contacts.`,
+      text: `Hi ${profile.displayName || 'there'}! Tell me someone to add (e.g., "Add Maya, my sister, birthday May 14"), ask about upcoming dates, or ask me to draft a message.`,
     },
   ]);
 
@@ -52,32 +74,55 @@ export const AgentTab: React.FC<Props> = ({
     if (!text || sending) return;
     if (!promptText) setInput('');
     const userMsg: ChatMsg = { id: `u_${Date.now()}`, role: 'user', text };
-    setMessages((prev) => [...prev, userMsg]);
+    const nextHistory = [...messages, userMsg];
+    setMessages(nextHistory);
     setSending(true);
     try {
-      const res = await apiPost<{ reply?: string; message?: string }>('/api/ai/assistant', {
-        message: text,
-        context: {
-          displayName: profile.displayName,
-          personalCount: personalContacts.length,
-          businessCount: businessContacts.length,
-          upcomingOccasions: occasions.slice(0, 8).map((o) => ({
-            title: o.title,
-            monthDay: o.monthDay,
-            contactName: o.contactName,
-          })),
-        },
+      const res = await apiPost<{
+        reply?: string;
+        actionType?: string;
+        readyToSave?: boolean;
+        category?: ContactCategory;
+        extracted?: ExtractedContact;
+      }>('/api/ai/agent-parse', {
+        messages: nextHistory.slice(-10).map((m) => ({ role: m.role, text: m.text })),
+        allowedMode: profile.categoryMode === 'unset' ? 'both' : profile.categoryMode,
+        todayIso: new Date().toISOString().slice(0, 10),
+        personalContacts: personalContacts.slice(0, 30).map((c) => ({
+          id: c.id,
+          name: c.name,
+          relationship: c.relationship,
+          importantDate: c.importantDate,
+          memories: c.memories,
+        })),
+        businessContacts: businessContacts.slice(0, 30).map((c) => ({
+          id: c.id,
+          name: c.name,
+          businessName: c.businessName,
+          relationship: c.relationship,
+          importantDate: c.importantDate,
+          businessNotes: c.businessNotes,
+        })),
+        occasions: occasions.slice(0, 30).map((o) => ({
+          id: o.id,
+          title: o.title,
+          contactName: o.contactName,
+          monthDay: o.monthDay,
+        })),
       });
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          text: res.reply || res.message || 'Here to help! Try asking about a contact or occasion.',
-        },
-      ]);
+
+      const assistantMsg: ChatMsg = {
+        id: `a_${Date.now()}`,
+        role: 'assistant',
+        text: res.reply || 'Done! Let me know if you want to save or draft anything else.',
+        extracted:
+          res.actionType === 'add' && res.readyToSave && res.extracted?.name
+            ? { ...res.extracted, category: res.category || 'personal' }
+            : undefined,
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
-      onNotice(err instanceof Error ? err.message : 'AI Agent unavailable right now.', 'err');
+      onNotice(err instanceof Error ? err.message : 'AI Agent unavailable offline.', 'err');
     } finally {
       setSending(false);
     }
@@ -95,8 +140,8 @@ export const AgentTab: React.FC<Props> = ({
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 }}>
           {[
             'Who has an upcoming birthday?',
+            'Add Maya, best friend, birthday 08-15',
             'Write a warm client thank-you note',
-            'Suggest a thoughtful gift idea',
           ].map((chip) => (
             <TouchableOpacity
               key={chip}
@@ -122,13 +167,13 @@ export const AgentTab: React.FC<Props> = ({
             key={m.id}
             style={{
               alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-              maxWidth: '86%',
+              maxWidth: '88%',
               backgroundColor: m.role === 'user' ? palette.teal : palette.card,
               borderColor: m.role === 'user' ? palette.teal : palette.cardBorder,
               borderWidth: 1,
               borderRadius: 16,
               padding: 13,
-              gap: 4,
+              gap: 8,
             }}
           >
             {m.role === 'assistant' && (
@@ -148,6 +193,34 @@ export const AgentTab: React.FC<Props> = ({
             >
               {m.text}
             </Text>
+            {m.extracted && onSaveExtracted && (
+              <TouchableOpacity
+                disabled={savingId === m.id}
+                onPress={async () => {
+                  setSavingId(m.id);
+                  try {
+                    await onSaveExtracted(m.extracted!);
+                  } finally {
+                    setSavingId(null);
+                  }
+                }}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  backgroundColor: palette.teal,
+                  borderRadius: 10,
+                  paddingVertical: 9,
+                  paddingHorizontal: 12,
+                }}
+              >
+                <UserPlus size={14} color="#fff" />
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>
+                  {savingId === m.id ? 'Saving...' : `Save ${m.extracted.name}`}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         ))}
 

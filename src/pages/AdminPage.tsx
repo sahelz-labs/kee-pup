@@ -147,6 +147,7 @@ const AdminPage: React.FC = () => {
   const [monthlyPointsText, setMonthlyPointsText] = useState('');
   const [annualPointsText, setAnnualPointsText] = useState('');
   const [trialPointsText, setTrialPointsText] = useState('');
+  const [featureHighlightsText, setFeatureHighlightsText] = useState('');
 
   // Admin add form
   const [newAdminEmail, setNewAdminEmail] = useState('');
@@ -244,6 +245,7 @@ const AdminPage: React.FC = () => {
           setTrialPointsText((cfg.trialPoints || []).join('\n'));
           setMonthlyPointsText((cfg.monthlyPoints || []).join('\n'));
           setAnnualPointsText((cfg.annualPoints || []).join('\n'));
+          setFeatureHighlightsText((cfg.featureHighlights || []).join('\n'));
         } else if (tab === 'admins') {
           const [adm, logs] = await Promise.all([adminApi.getAdmins(), adminApi.getAuditLogs()]);
           setAdmins(adm.admins);
@@ -412,6 +414,10 @@ const AdminPage: React.FC = () => {
           .map((s) => s.trim())
           .filter(Boolean),
         annualPoints: annualPointsText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        featureHighlights: featureHighlightsText
           .split('\n')
           .map((s) => s.trim())
           .filter(Boolean),
@@ -632,9 +638,11 @@ const AdminPage: React.FC = () => {
         <div className="h-16 px-4 flex items-center justify-between border-b border-slate-200/60 dark:border-white/10">
           {!sidebarCollapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
+              <img
+                src="/keepup-logo.jpg"
+                alt="Kee Pup"
+                className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-teal-500/25 shrink-0"
+              />
               <div className="min-w-0">
                 <p className="font-display text-sm font-bold truncate">Kee Pup Admin</p>
                 <p className="text-[10px] text-teal-600 dark:text-teal-400 uppercase font-semibold tracking-wider">
@@ -708,7 +716,10 @@ const AdminPage: React.FC = () => {
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="font-display text-sm font-bold">Kee Pup Admin</span>
+          <span className="inline-flex items-center gap-2 font-display text-sm font-bold">
+            <img src="/keepup-logo.jpg" alt="Kee Pup" className="w-6 h-6 rounded-lg object-cover" />
+            Kee Pup Admin
+          </span>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -1402,6 +1413,65 @@ const AdminPage: React.FC = () => {
                   className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
                 />
               </label>
+            </div>
+
+            <div className="glass-card rounded-2xl p-5 space-y-4">
+              <div>
+                <h3 className="font-display text-sm font-bold">
+                  Live Site Content &amp; Published Core Features (Web + Mobile)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Any update here publishes instantly across the Web Landing Page, Web App, and Native Android App.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <label className="block">
+                  <span className="text-slate-500">Hero Badge Text</span>
+                  <input
+                    type="text"
+                    value={configDraft.heroBadge || ''}
+                    onChange={(e) => setConfigDraft({ ...configDraft, heroBadge: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-slate-500">Hero Headline</span>
+                  <input
+                    type="text"
+                    value={configDraft.heroHeadline || ''}
+                    onChange={(e) => setConfigDraft({ ...configDraft, heroHeadline: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="text-slate-500">Hero Subtitle</span>
+                  <textarea
+                    rows={2}
+                    value={configDraft.heroSubtitle || ''}
+                    onChange={(e) => setConfigDraft({ ...configDraft, heroSubtitle: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="text-slate-500">Landing Stock Photo URL</span>
+                  <input
+                    type="url"
+                    value={configDraft.heroImageUrl || ''}
+                    onChange={(e) => setConfigDraft({ ...configDraft, heroImageUrl: e.target.value })}
+                    placeholder="https://images.unsplash.com/..."
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="text-slate-500">Published Core Features (1 per line — appears on Landing &amp; Mobile)</span>
+                  <textarea
+                    rows={4}
+                    value={featureHighlightsText}
+                    onChange={(e) => setFeatureHighlightsText(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-white/10"
+                  />
+                </label>
+              </div>
             </div>
 
             <div className="glass-card rounded-2xl p-5 space-y-4">

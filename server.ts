@@ -1192,6 +1192,7 @@ async function startServer() {
 
       let emailSent = false;
       if (process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL) {
+        const cfg = await getBillingConfig(adminDb);
         const emailResp = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
@@ -1207,9 +1208,9 @@ async function startServer() {
               '',
               'Thanks for joining the Kee Pup Android early-access list! We will email you as soon as the Android app is live on Google Play.',
               '',
-              'In the meantime, you can start using Kee Pup right now on the Web App (with a 30-day free trial, no card required) — your contacts, occasions, and reminders will sync automatically when Android launches.',
+              `In the meantime, you can start on the Kee Pup Web App right away with our Free Forever tier (up to ${cfg.freeLimits?.maxContacts ?? 5} contacts) or activate a ${cfg.trialDays ?? 7}-day Pro Trial — your contacts, occasions, and reminders sync seamlessly between Web and Android.`,
               '',
-              '— The Kee Pup Team',
+              '— Sahelz Labs · Kee Pup Team',
             ].join('\n'),
           }),
         });
@@ -1880,7 +1881,7 @@ ${customGuidance ? `User Guidance: ${customGuidance}` : ''}`;
     }
   });
 
-  // 4. AI Voice Assistant Greeting & Upcoming Occasions Briefing (Gemini Text + TTS)
+  // 4. AI Voice Assistant Greeting & Upcoming Occasions Briefing (OpenAI Text + TTS)
   app.post('/api/ai/voice-briefing', async (req, res) => {
     try {
       const { userName, partOfDay, occasionsSummary, voiceName = 'Kore' } = req.body as {

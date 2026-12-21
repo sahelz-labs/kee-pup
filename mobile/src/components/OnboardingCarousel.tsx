@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   Dimensions,
   FlatList,
+  Image,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -64,7 +65,11 @@ export const OnboardingCarousel: React.FC<Props> = ({ palette, onFinish }) => {
     <View style={[styles.container, { backgroundColor: palette.bg }]}>
       <View style={styles.topRow}>
         <View style={styles.brandRow}>
-          <Sparkles size={16} color={palette.teal} />
+          <Image
+            source={require('../../assets/icon.png')}
+            style={{ width: 28, height: 28, borderRadius: 8 }}
+            resizeMode="cover"
+          />
           <Text style={{ color: palette.tealText, fontSize: 13, fontWeight: '800', letterSpacing: 0.8 }}>
             KEE PUP
           </Text>

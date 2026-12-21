@@ -58,6 +58,13 @@ export interface BillingConfig {
   androidApkUrl: string;
   androidApkVersion: string;
   maintenanceBanner: string;
+  announcementBanner?: string;
+  announcementEnabled?: boolean;
+  heroBadge?: string;
+  heroHeadline?: string;
+  heroSubtitle?: string;
+  heroImageUrl?: string;
+  featureHighlights?: string[];
   aiRateLimitPerMinute: number;
   freeLimits: FreeTierLimits;
   updatedAtIso: string;
@@ -108,6 +115,20 @@ export const DEFAULT_BILLING_CONFIG: BillingConfig = {
   androidApkUrl: '',
   androidApkVersion: 'v1.0.0',
   maintenanceBanner: '',
+  announcementBanner: '',
+  announcementEnabled: false,
+  heroBadge: 'Web & Native Android App · By Sahelz Labs',
+  heroHeadline: 'Remember. Reach. Stay Close.',
+  heroSubtitle: 'Kee Pup keeps your friends and family completely separate from your business clients, reminds you before every big date (even offline on Android), and writes thoughtful AI wishes that sound like you.',
+  heroImageUrl: 'https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=1400&q=80',
+  featureHighlights: [
+    'Strict Personal vs. Business Contact Isolation',
+    'Offline Android Reminders & Native Phone Contact Sync',
+    'AI Camera List Scanner & Handwritten Note Import',
+    'Morning Voice Briefings for Upcoming Occasions',
+    '120+ Personalized Message Templates & Tone Controls',
+    'One-Tap WhatsApp, SMS, Email & Automated Triggers',
+  ],
   aiRateLimitPerMinute: 30,
   freeLimits: DEFAULT_FREE_LIMITS,
   updatedAtIso: new Date().toISOString(),
@@ -551,11 +572,12 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           { merge: true },
         );
         if (userEmail) {
+          const freeMax = (await getBillingConfig(adminDb)).freeLimits?.maxContacts ?? 5;
           await sendActivityEmail({
             to: userEmail,
             subject: 'Your Kee Pup Trial Ended — Switched to Free Tier',
             heading: 'Your Pro trial has ended',
-            body: 'Your account is now on the Kee Pup Free plan (up to 10 contacts). You can upgrade anytime in Settings → Subscription.',
+            body: `Your account is now on the Kee Pup Free plan (up to ${freeMax} contacts). You can upgrade anytime in Settings → Subscription.`,
           });
         }
       }
@@ -573,7 +595,12 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
   // =========================================================================
   app.get('/api/config/public', async (_req, res) => {
     const cfg = await getBillingConfig(adminDb);
-    res.json(cfg);
+    res.json({
+      ...DEFAULT_BILLING_CONFIG,
+      ...cfg,
+      announcementBanner: cfg.maintenanceBanner || cfg.announcementBanner || '',
+      announcementEnabled: Boolean((cfg.maintenanceBanner || cfg.announcementBanner || '').trim()),
+    });
   });
 
   const analyticsBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -1698,6 +1725,15 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
         androidApkUrl: String(body.androidApkUrl ?? current.androidApkUrl ?? '').slice(0, 500),
         androidApkVersion: String(body.androidApkVersion ?? current.androidApkVersion ?? 'v1.0.0').slice(0, 32),
         maintenanceBanner: String(body.maintenanceBanner ?? current.maintenanceBanner).slice(0, 300),
+        announcementBanner: String(body.maintenanceBanner ?? current.maintenanceBanner).slice(0, 300),
+        announcementEnabled: Boolean(String(body.maintenanceBanner ?? current.maintenanceBanner).trim()),
+        heroBadge: String(body.heroBadge ?? current.heroBadge ?? DEFAULT_BILLING_CONFIG.heroBadge).slice(0, 100),
+        heroHeadline: String(body.heroHeadline ?? current.heroHeadline ?? DEFAULT_BILLING_CONFIG.heroHeadline).slice(0, 140),
+        heroSubtitle: String(body.heroSubtitle ?? current.heroSubtitle ?? DEFAULT_BILLING_CONFIG.heroSubtitle).slice(0, 360),
+        heroImageUrl: String(body.heroImageUrl ?? current.heroImageUrl ?? DEFAULT_BILLING_CONFIG.heroImageUrl).slice(0, 500),
+        featureHighlights: Array.isArray(body.featureHighlights)
+          ? body.featureHighlights.map((s) => String(s).trim()).filter(Boolean).slice(0, 12)
+          : (current.featureHighlights ?? DEFAULT_BILLING_CONFIG.featureHighlights),
         aiRateLimitPerMinute: Math.max(
           5,
           Math.min(500, Number(body.aiRateLimitPerMinute ?? current.aiRateLimitPerMinute)),

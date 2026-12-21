@@ -1,15 +1,34 @@
 import React from 'react';
-import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { Bell, Calendar, Sparkles } from 'lucide-react-native';
+import { ScrollView, Share, Text, TouchableOpacity, View } from 'react-native';
+import { Bell, Calendar, Share2, Sparkles } from 'lucide-react-native';
 import { scheduleLocalReminder } from '../services/native';
 import type { ThemePalette } from '../theme';
 import type { SpecialOccasion } from '../types';
 import { daysUntilMonthDay } from './DashboardTab';
 
+export const OFFLINE_TEMPLATES = [
+  {
+    label: 'Warm Birthday',
+    text: 'Happy Birthday, [Name]! Wishing you endless joy, vibrant health, and unforgettable memories in this new chapter.',
+  },
+  {
+    label: 'Client Thank-You',
+    text: 'Hi [Name], thank you for your continued trust and partnership. Wishing you and your team a stellar milestone celebration!',
+  },
+  {
+    label: 'Anniversary',
+    text: 'Happy Anniversary, [Name]! Celebrating another wonderful year filled with love, laughter, and shared wins.',
+  },
+  {
+    label: 'Quick Check-In',
+    text: 'Hey [Name]! Was just thinking about you and wanted to send a quick warm hello. Hope your week is going great!',
+  },
+];
+
 interface Props {
   palette: ThemePalette;
   occasions: SpecialOccasion[];
-  onOpenComposer: (occ: SpecialOccasion) => void;
+  onOpenComposer: (occ: SpecialOccasion, presetText?: string) => void;
   onNotice: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
@@ -31,9 +50,9 @@ export const OccasionsTab: React.FC<Props> = ({
         3,
       );
       if (ok) {
-        onNotice('Notification scheduled! It will appear in 3 seconds.', 'ok');
+        onNotice('Native Android notification scheduled! Appears in 3 seconds.', 'ok');
       } else {
-        onNotice('Please enable Notifications permission in Android Settings.', 'err');
+        onNotice('Please allow Notifications in Android Settings for Kee Pup.', 'err');
       }
     } catch {
       onNotice('Unable to schedule local notification.', 'err');
@@ -60,10 +79,10 @@ export const OccasionsTab: React.FC<Props> = ({
       >
         <View style={{ flex: 1 }}>
           <Text style={{ color: palette.text, fontSize: 14, fontWeight: '800' }}>
-            Offline Local Notifications
+            Native Android Notifications
           </Text>
           <Text style={{ color: palette.textMuted, fontSize: 12 }}>
-            Your occasions are scheduled locally on Android.
+            Reminders run natively on your phone — works 100% offline.
           </Text>
         </View>
         <TouchableOpacity
@@ -141,7 +160,7 @@ export const OccasionsTab: React.FC<Props> = ({
           >
             <Sparkles size={14} color={palette.teal} />
             <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800' }}>
-              Draft AI Wish &amp; Send ({occ.preferredChannel.toUpperCase()})
+              Draft &amp; Send ({occ.preferredChannel.toUpperCase()} / Share)
             </Text>
           </TouchableOpacity>
         </View>
@@ -168,6 +187,46 @@ export const OccasionsTab: React.FC<Props> = ({
           </Text>
         </View>
       )}
+
+      {/* Offline Quick-Send Wish Templates */}
+      <View
+        style={{
+          backgroundColor: palette.card,
+          borderColor: palette.cardBorder,
+          borderWidth: 1,
+          borderRadius: 18,
+          padding: 15,
+          gap: 10,
+          marginTop: 4,
+        }}
+      >
+        <Text style={{ color: palette.tealText, fontSize: 11, fontWeight: '800', letterSpacing: 1 }}>
+          OFFLINE WISH TEMPLATES (WORKS WITHOUT INTERNET)
+        </Text>
+        {OFFLINE_TEMPLATES.map((tpl) => (
+          <View
+            key={tpl.label}
+            style={{
+              backgroundColor: palette.inputBg,
+              borderRadius: 12,
+              padding: 12,
+              gap: 8,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ color: palette.text, fontSize: 13, fontWeight: '800' }}>{tpl.label}</Text>
+              <TouchableOpacity
+                onPress={() => void Share.share({ message: tpl.text })}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+              >
+                <Share2 size={13} color={palette.teal} />
+                <Text style={{ color: palette.tealText, fontSize: 11, fontWeight: '700' }}>Share</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={{ color: palette.textMuted, fontSize: 12, lineHeight: 17 }}>{tpl.text}</Text>
+          </View>
+        ))}
+      </View>
     </ScrollView>
   );
 };

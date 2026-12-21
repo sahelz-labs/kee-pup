@@ -3,22 +3,46 @@ import {
   ActivityIndicator,
   Linking,
   ScrollView,
+  Share,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Camera, Mail, MessageCircle, Phone, Plus, Search, Trash2, Users } from 'lucide-react-native';
-import { apiPost, removeContact, saveBusinessContact, savePersonalContact } from '../services/api';
+import {
+  Camera,
+  Mail,
+  MessageCircle,
+  MessageSquare,
+  Phone,
+  Plus,
+  Search,
+  Share2,
+  Trash2,
+  Users,
+} from 'lucide-react-native';
+import { apiPost, removeContact } from '../services/api';
 import { importPhoneContacts, openChannelIntent, pickImageForScanner } from '../services/native';
 import type { ThemePalette } from '../theme';
 import type { BusinessContact, ContactCategory, PersonalContact } from '../types';
 
+export interface SaveContactInput {
+  category: ContactCategory;
+  name: string;
+  businessName?: string;
+  relationship: string;
+  importantDate: string;
+  importantDateLabel: string;
+  notes?: string;
+  phone: string;
+  email: string;
+}
+
 interface Props {
   palette: ThemePalette;
-  uid: string;
   personalContacts: PersonalContact[];
   businessContacts: BusinessContact[];
+  onSaveContact: (input: SaveContactInput) => Promise<void>;
   onRefresh: () => Promise<void>;
   onOpenAdd: (cat: ContactCategory) => void;
   onNotice: (msg: string, tone?: 'ok' | 'err') => void;
@@ -26,9 +50,9 @@ interface Props {
 
 export const ContactsTab: React.FC<Props> = ({
   palette,
-  uid,
   personalContacts,
   businessContacts,
+  onSaveContact,
   onRefresh,
   onOpenAdd,
   onNotice,
@@ -44,58 +68,49 @@ export const ContactsTab: React.FC<Props> = ({
           (c) =>
             !q ||
             c.name.toLowerCase().includes(q) ||
-            c.relationship.toLowerCase().includes(q),
+            c.relationship.toLowerCase().includes(q) ||
+            (c.phone || '').toLowerCase().includes(q),
         )
       : businessContacts.filter(
           (c) =>
             !q ||
             c.name.toLowerCase().includes(q) ||
-            c.businessName.toLowerCase().includes(q),
+            c.businessName.toLowerCase().includes(q) ||
+            (c.phone || '').toLowerCase().includes(q),
         );
 
   const handleImportPhone = async () => {
     setBusyAction('phone');
     try {
-      const rows = await importPhoneContacts(25);
+      const rows = await importPhoneContacts(50);
       if (rows.length === 0) {
         onNotice('No contacts with names were found on your phone.', 'err');
         return;
       }
-      let added = 0;
-      for (const r of rows.slice(0, 15)) {
-        if (category === 'personal') {
-          await savePersonalContact(uid, {
-            name: r.name,
-            relationship: 'Friend',
-            importantDate: r.importantDate,
-            importantDateLabel: 'Birthday',
-            importantDateYear: '',
-            memories: '',
-            phone: r.phone,
-            email: r.email,
-            socialMedia: '',
-            giftIdeas: '',
-            location: '',
-          });
-        } else {
-          await saveBusinessContact(uid, {
-            name: r.name,
-            businessName: r.name,
-            relationship: 'Client',
-            importantDate: r.importantDate,
-            importantDateLabel: 'Client Milestone',
-            importantDateYear: '',
-            businessNotes: '',
-            phone: r.phone,
-            email: r.email,
-            channels: '',
-            accountTier: 'Standard',
-          });
-        }
-        added += 1;
+      const existingNames = new Set(
+        (category === 'personal' ? personalContacts : businessContacts).map((c) =>
+          c.name.trim().toLowerCase(),
+        ),
+      );
+      const fresh = rows.filter((r) => !existingNames.has(r.name.trim().toLowerCase())).slice(0, 20);
+      if (fresh.length === 0) {
+        onNotice('These phone contacts are already in your Kee Pup list.', 'ok');
+        return;
       }
-      await onRefresh();
-      onNotice(`Imported ${added} contacts from your phone!`, 'ok');
+      for (const r of fresh) {
+        await onSaveContact({
+          category,
+          name: r.name,
+          businessName: r.name,
+          relationship: category === 'personal' ? 'Friend' : 'Client',
+          importantDate: r.importantDate || '01-01',
+          importantDateLabel: category === 'personal' ? 'Birthday' : 'Client Milestone',
+          notes: 'Imported from phone contacts',
+          phone: r.phone || '',
+          email: r.email || '',
+        });
+      }
+      onNotice(`Imported ${fresh.length} contact(s) from your phone!`, 'ok');
     } catch (err) {
       onNotice(err instanceof Error ? err.message : 'Unable to import phone contacts.', 'err');
     } finally {
@@ -109,57 +124,46 @@ export const ContactsTab: React.FC<Props> = ({
       const img = await pickImageForScanner();
       if (!img) return;
       const res = await apiPost<{
+        reply?: string;
         contacts?: Array<{
+          category?: ContactCategory;
           name: string;
+          businessName?: string;
           phone?: string;
           email?: string;
           importantDate?: string;
+          importantDateLabel?: string;
           relationship?: string;
+          notesOrMemories?: string;
         }>;
       }>('/api/ai/scan-contacts-image', {
         imageBase64: img.base64,
         mimeType: img.mimeType,
-        category,
+        allowedMode: category,
       });
       const found = res.contacts || [];
       if (found.length === 0) {
         onNotice('No readable contact details found in that photo.', 'err');
         return;
       }
-      for (const c of found.slice(0, 10)) {
+      let added = 0;
+      for (const c of found.slice(0, 12)) {
         if (!c.name?.trim()) continue;
-        if (category === 'personal') {
-          await savePersonalContact(uid, {
-            name: c.name.trim(),
-            relationship: c.relationship || 'Friend',
-            importantDate: c.importantDate || '01-01',
-            importantDateLabel: 'Birthday',
-            importantDateYear: '',
-            memories: 'Scanned with AI Camera',
-            phone: c.phone || '',
-            email: c.email || '',
-            socialMedia: '',
-            giftIdeas: '',
-            location: '',
-          });
-        } else {
-          await saveBusinessContact(uid, {
-            name: c.name.trim(),
-            businessName: c.name.trim(),
-            relationship: c.relationship || 'Client',
-            importantDate: c.importantDate || '01-01',
-            importantDateLabel: 'Client Milestone',
-            importantDateYear: '',
-            businessNotes: 'Scanned with AI Camera',
-            phone: c.phone || '',
-            email: c.email || '',
-            channels: '',
-            accountTier: 'Standard',
-          });
-        }
+        await onSaveContact({
+          category: c.category || category,
+          name: c.name.trim(),
+          businessName: c.businessName || c.name.trim(),
+          relationship: c.relationship || (category === 'personal' ? 'Friend' : 'Client'),
+          importantDate: c.importantDate || '01-01',
+          importantDateLabel:
+            c.importantDateLabel || (category === 'personal' ? 'Birthday' : 'Client Milestone'),
+          notes: c.notesOrMemories || 'Scanned with AI Camera',
+          phone: c.phone || '',
+          email: c.email || '',
+        });
+        added += 1;
       }
-      await onRefresh();
-      onNotice(`Scanned & saved ${found.length} contact(s)!`, 'ok');
+      onNotice(`Scanned & saved ${added} contact(s)!`, 'ok');
     } catch (err) {
       onNotice(err instanceof Error ? err.message : 'Camera AI scan failed.', 'err');
     } finally {
@@ -315,7 +319,9 @@ export const ContactsTab: React.FC<Props> = ({
             <View style={{ flex: 1 }}>
               <Text style={{ color: palette.text, fontSize: 15, fontWeight: '800' }}>{c.name}</Text>
               <Text style={{ color: palette.textMuted, fontSize: 12 }}>
-                {'businessName' in c && c.businessName ? `${c.businessName} · ` : ''}
+                {'businessName' in c && c.businessName && c.businessName !== c.name
+                  ? `${c.businessName} · `
+                  : ''}
                 {c.relationship} · {c.importantDateLabel || 'Important Date'} ({c.importantDate})
               </Text>
             </View>
@@ -326,7 +332,7 @@ export const ContactsTab: React.FC<Props> = ({
                   await onRefresh();
                   onNotice(`${c.name} removed.`, 'ok');
                 } catch {
-                  onNotice('Could not remove contact.', 'err');
+                  onNotice('Could not remove contact while offline.', 'err');
                 }
               }}
               style={{ padding: 6 }}
@@ -352,6 +358,27 @@ export const ContactsTab: React.FC<Props> = ({
                 >
                   <Phone size={13} color={palette.teal} />
                   <Text style={{ color: palette.text, fontSize: 11, fontWeight: '700' }}>Call</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() =>
+                    void openChannelIntent({
+                      channel: 'sms',
+                      phone: c.phone,
+                      body: `Hi ${c.name}! Thinking of you today.`,
+                    })
+                  }
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    backgroundColor: palette.inputBg,
+                    paddingHorizontal: 10,
+                    paddingVertical: 7,
+                    borderRadius: 10,
+                  }}
+                >
+                  <MessageSquare size={13} color={palette.teal} />
+                  <Text style={{ color: palette.text, fontSize: 11, fontWeight: '700' }}>SMS</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() =>
@@ -403,6 +430,26 @@ export const ContactsTab: React.FC<Props> = ({
                 <Text style={{ color: palette.text, fontSize: 11, fontWeight: '700' }}>Email</Text>
               </TouchableOpacity>
             ) : null}
+
+            <TouchableOpacity
+              onPress={() =>
+                void Share.share({
+                  message: `Warm wishes to ${c.name}! Sent via Kee Pup.`,
+                })
+              }
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                backgroundColor: palette.inputBg,
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                borderRadius: 10,
+              }}
+            >
+              <Share2 size={13} color={palette.teal} />
+              <Text style={{ color: palette.text, fontSize: 11, fontWeight: '700' }}>Share</Text>
+            </TouchableOpacity>
           </View>
         </View>
       ))}

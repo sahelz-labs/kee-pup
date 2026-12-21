@@ -4,6 +4,7 @@ import {
   Image,
   Modal,
   ScrollView,
+  Share,
   Text,
   TextInput,
   TouchableOpacity,
@@ -27,6 +28,7 @@ import {
   Moon,
   Plus,
   Settings,
+  Share2,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -40,9 +42,9 @@ import { API_BASE_URL } from './src/config';
 import { auth, db } from './src/firebase';
 import { AgentTab } from './src/screens/AgentTab';
 import { AuthScreen } from './src/screens/AuthScreen';
-import { ContactsTab } from './src/screens/ContactsTab';
+import { ContactsTab, type SaveContactInput } from './src/screens/ContactsTab';
 import { DashboardTab } from './src/screens/DashboardTab';
-import { OccasionsTab } from './src/screens/OccasionsTab';
+import { OFFLINE_TEMPLATES, OccasionsTab } from './src/screens/OccasionsTab';
 import { SettingsTab, type MobileSupportTicket } from './src/screens/SettingsTab';
 import { SetupScreen } from './src/screens/SetupScreen';
 import {
@@ -113,6 +115,7 @@ function KeePupNativeApp() {
     annualPriceUsd?: number;
     announcementBanner?: string;
     announcementEnabled?: boolean;
+    featureHighlights?: string[];
   } | null>(null);
 
   const [activeTab, setActiveTab] = useState<TabId>('home');
@@ -192,10 +195,54 @@ function KeePupNativeApp() {
     }
   }, []);
 
+  const flushOfflineQueue = useCallback(async (uid: string) => {
+    try {
+      const raw = await AsyncStorage.getItem(`@keepup_offline_queue_${uid}`);
+      if (!raw) return;
+      const pending = JSON.parse(raw) as SaveContactInput[];
+      if (!Array.isArray(pending) || pending.length === 0) return;
+      for (const item of pending) {
+        if (item.category === 'personal') {
+          await savePersonalContact(uid, {
+            name: item.name,
+            relationship: item.relationship,
+            importantDate: item.importantDate,
+            importantDateLabel: item.importantDateLabel,
+            importantDateYear: '',
+            memories: item.notes || '',
+            phone: item.phone,
+            email: item.email,
+            socialMedia: '',
+            giftIdeas: '',
+            location: '',
+          });
+        } else {
+          await saveBusinessContact(uid, {
+            name: item.name,
+            businessName: item.businessName || item.name,
+            relationship: item.relationship,
+            importantDate: item.importantDate,
+            importantDateLabel: item.importantDateLabel,
+            importantDateYear: '',
+            businessNotes: item.notes || '',
+            phone: item.phone,
+            email: item.email,
+            channels: '',
+            accountTier: 'Standard',
+          });
+        }
+      }
+      await AsyncStorage.removeItem(`@keepup_offline_queue_${uid}`);
+    } catch {
+      // keep queue until network succeeds
+    }
+  }, []);
+
   const loadUserWorkspace = useCallback(
     async (firebaseUser: User) => {
       setLoadingWorkspace(true);
       try {
+        await flushOfflineQueue(firebaseUser.uid);
         const [prof, sub, ws] = await Promise.all([
           ensureUserProfile(
             firebaseUser.uid,
@@ -244,7 +291,7 @@ function KeePupNativeApp() {
         setLoadingWorkspace(false);
       }
     },
-    [refreshSupport, showNotice],
+    [flushOfflineQueue, refreshSupport, showNotice],
   );
 
   useEffect(() => {
@@ -263,6 +310,126 @@ function KeePupNativeApp() {
     });
     return unsub;
   }, [loadUserWorkspace]);
+
+  const handleSaveContactOfflineAware = async (input: SaveContactInput) => {
+    if (!user) return;
+    try {
+      if (input.category === 'personal') {
+        await savePersonalContact(user.uid, {
+          name: input.name,
+          relationship: input.relationship,
+          importantDate: input.importantDate,
+          importantDateLabel: input.importantDateLabel,
+          importantDateYear: '',
+          memories: input.notes || '',
+          phone: input.phone,
+          email: input.email,
+          socialMedia: '',
+          giftIdeas: '',
+          location: '',
+        });
+      } else {
+        await saveBusinessContact(user.uid, {
+          name: input.name,
+          businessName: input.businessName || input.name,
+          relationship: input.relationship,
+          importantDate: input.importantDate,
+          importantDateLabel: input.importantDateLabel,
+          importantDateYear: '',
+          businessNotes: input.notes || '',
+          phone: input.phone,
+          email: input.email,
+          channels: '',
+          accountTier: 'Standard',
+        });
+      }
+      await loadUserWorkspace(user);
+    } catch {
+      // Queue locally for offline use & sync when back online
+      const raw = await AsyncStorage.getItem(`@keepup_offline_queue_${user.uid}`);
+      const queue = raw ? (JSON.parse(raw) as SaveContactInput[]) : [];
+      queue.push(input);
+      await AsyncStorage.setItem(`@keepup_offline_queue_${user.uid}`, JSON.stringify(queue));
+
+      const localId = `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const localOcc: SpecialOccasion = {
+        id: `occ_${localId}`,
+        ownerId: user.uid,
+        category: input.category,
+        contactId: localId,
+        contactName: input.name,
+        title: `${input.name}'s ${input.importantDateLabel}`,
+        occasionType: input.importantDateLabel,
+        monthDay: input.importantDate,
+        year: '',
+        reminderDaysBefore: 2,
+        preferredChannel: input.category === 'personal' ? 'whatsapp' : 'email',
+        autoSend: false,
+        status: 'upcoming',
+      };
+      const nextOccs = [...occasions, localOcc];
+      setOccasions(nextOccs);
+
+      if (input.category === 'personal') {
+        const nextP = [
+          ...personalContacts,
+          {
+            id: localId,
+            ownerId: user.uid,
+            name: input.name,
+            relationship: input.relationship,
+            importantDate: input.importantDate,
+            importantDateLabel: input.importantDateLabel,
+            importantDateYear: '',
+            memories: input.notes || '',
+            phone: input.phone,
+            email: input.email,
+            socialMedia: '',
+            giftIdeas: '',
+            location: '',
+          },
+        ];
+        setPersonalContacts(nextP);
+        await saveOfflineCache(user.uid, {
+          profile,
+          subscription,
+          personalContacts: nextP,
+          businessContacts,
+          occasions: nextOccs,
+        });
+      } else {
+        const nextB = [
+          ...businessContacts,
+          {
+            id: localId,
+            ownerId: user.uid,
+            name: input.name,
+            businessName: input.businessName || input.name,
+            relationship: input.relationship,
+            importantDate: input.importantDate,
+            importantDateLabel: input.importantDateLabel,
+            importantDateYear: '',
+            businessNotes: input.notes || '',
+            phone: input.phone,
+            email: input.email,
+            channels: '',
+            accountTier: 'Standard',
+          },
+        ];
+        setBusinessContacts(nextB);
+        await saveOfflineCache(user.uid, {
+          profile,
+          subscription,
+          personalContacts,
+          businessContacts: nextB,
+          occasions: nextOccs,
+        });
+      }
+      void scheduleOfflineOccasionReminders(nextOccs);
+      setIsOffline(true);
+      showNotice('Saved locally offline! Will auto-sync when online.', 'ok');
+    }
+  };
 
   const handleGrantPermissions = async () => {
     setPermsBusy(true);
@@ -305,68 +472,63 @@ function KeePupNativeApp() {
     setProfile({ ...profile, ...updates });
   };
 
-  const handleAddContact = async () => {
+  const handleAddContactModal = async () => {
     if (!user || !addName.trim()) return;
     setAddSaving(true);
     try {
-      if (addCat === 'personal') {
-        await savePersonalContact(user.uid, {
-          name: addName.trim(),
-          relationship: addRel.trim() || 'Friend',
-          importantDate: addDate.trim() || '01-01',
-          importantDateLabel: 'Birthday',
-          importantDateYear: '',
-          memories: '',
-          phone: addPhone.trim(),
-          email: addEmail.trim(),
-          socialMedia: '',
-          giftIdeas: '',
-          location: '',
-        });
-      } else {
-        await saveBusinessContact(user.uid, {
-          name: addName.trim(),
-          businessName: addName.trim(),
-          relationship: addRel.trim() || 'Client',
-          importantDate: addDate.trim() || '01-01',
-          importantDateLabel: 'Client Milestone',
-          importantDateYear: '',
-          businessNotes: '',
-          phone: addPhone.trim(),
-          email: addEmail.trim(),
-          channels: '',
-          accountTier: 'Standard',
-        });
-      }
+      await handleSaveContactOfflineAware({
+        category: addCat,
+        name: addName.trim(),
+        businessName: addName.trim(),
+        relationship: addRel.trim() || (addCat === 'personal' ? 'Friend' : 'Client'),
+        importantDate: addDate.trim() || '01-01',
+        importantDateLabel: addCat === 'personal' ? 'Birthday' : 'Client Milestone',
+        phone: addPhone.trim(),
+        email: addEmail.trim(),
+      });
       setAddName('');
       setAddRel('');
       setAddPhone('');
       setAddEmail('');
       setAddOpen(false);
-      await loadUserWorkspace(user);
       showNotice('Contact & occasion saved!', 'ok');
-    } catch {
-      showNotice('Could not save contact.', 'err');
     } finally {
       setAddSaving(false);
     }
   };
 
-  const openComposer = async (occ: SpecialOccasion) => {
+  const openComposer = async (occ: SpecialOccasion, presetText?: string) => {
     setComposerOcc(occ);
-    setWishText(`Happy ${occ.occasionType}, ${occ.contactName}! Wishing you all the very best.`);
+    setWishText(
+      presetText ||
+        `Happy ${occ.occasionType}, ${occ.contactName}! Wishing you all the very best today and always.`,
+    );
+    if (presetText) return;
+    const contact =
+      occ.category === 'personal'
+        ? personalContacts.find((c) => c.id === occ.contactId)
+        : businessContacts.find((c) => c.id === occ.contactId);
     setWishLoading(true);
     try {
-      const res = await apiPost<{ message?: string }>('/api/ai/generate-message', {
-        contactName: occ.contactName,
-        occasionTitle: occ.title,
-        occasionType: occ.occasionType,
+      const res = await apiPost<{ subject?: string; body?: string }>('/api/ai/generate-message', {
         category: occ.category,
+        contact: {
+          name: occ.contactName,
+          relationship: contact?.relationship || '',
+          businessName: contact && 'businessName' in contact ? contact.businessName : '',
+          memories: contact && 'memories' in contact ? contact.memories : '',
+          businessNotes: contact && 'businessNotes' in contact ? contact.businessNotes : '',
+        },
+        occasion: {
+          title: occ.title,
+          occasionType: occ.occasionType,
+          monthDay: occ.monthDay,
+        },
         channel: occ.preferredChannel,
       });
-      if (res.message) setWishText(res.message);
+      if (res.body) setWishText(res.body);
     } catch {
-      // keep fallback draft
+      // keep clean offline draft
     } finally {
       setWishLoading(false);
     }
@@ -717,7 +879,7 @@ function KeePupNativeApp() {
         >
           <WifiOff size={14} color={palette.teal} />
           <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
-            Offline Mode — Viewing Cached Data &amp; Local Reminders
+            Offline Mode — Cached Data, Templates &amp; Local Reminders Active
           </Text>
         </View>
       )}
@@ -729,6 +891,7 @@ function KeePupNativeApp() {
             palette={palette}
             profile={profile}
             subscription={subscription}
+            publicConfig={publicConfig}
             personalContacts={personalContacts}
             businessContacts={businessContacts}
             occasions={occasions}
@@ -742,9 +905,9 @@ function KeePupNativeApp() {
         {activeTab === 'contacts' && (
           <ContactsTab
             palette={palette}
-            uid={user.uid}
             personalContacts={personalContacts}
             businessContacts={businessContacts}
+            onSaveContact={handleSaveContactOfflineAware}
             onRefresh={() => loadUserWorkspace(user)}
             onOpenAdd={(cat) => {
               setAddCat(cat);
@@ -760,6 +923,20 @@ function KeePupNativeApp() {
             personalContacts={personalContacts}
             businessContacts={businessContacts}
             occasions={occasions}
+            onSaveExtracted={async (ext) => {
+              await handleSaveContactOfflineAware({
+                category: ext.category,
+                name: ext.name,
+                businessName: ext.businessName || ext.name,
+                relationship: ext.relationship || 'Friend',
+                importantDate: ext.importantDate || '01-01',
+                importantDateLabel: ext.importantDateLabel || 'Birthday',
+                notes: ext.notesOrMemories || '',
+                phone: ext.phone || '',
+                email: ext.email || '',
+              });
+              showNotice(`Saved ${ext.name}!`, 'ok');
+            }}
             onNotice={showNotice}
           />
         )}
@@ -767,7 +944,7 @@ function KeePupNativeApp() {
           <OccasionsTab
             palette={palette}
             occasions={occasions}
-            onOpenComposer={(o) => void openComposer(o)}
+            onOpenComposer={(o, preset) => void openComposer(o, preset)}
             onNotice={showNotice}
           />
         )}
@@ -958,7 +1135,7 @@ function KeePupNativeApp() {
 
             <TouchableOpacity
               disabled={addSaving || !addName.trim()}
-              onPress={handleAddContact}
+              onPress={handleAddContactModal}
               style={{
                 backgroundColor: palette.teal,
                 borderRadius: 13,
@@ -974,7 +1151,7 @@ function KeePupNativeApp() {
         </View>
       </Modal>
 
-      {/* AI Wish Composer Modal */}
+      {/* AI Wish Composer Modal (with Offline Templates + Native Android Share) */}
       <Modal visible={Boolean(composerOcc)} transparent animationType="slide">
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
           <View
@@ -994,6 +1171,27 @@ function KeePupNativeApp() {
                 <X size={20} color={palette.textMuted} />
               </TouchableOpacity>
             </View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {OFFLINE_TEMPLATES.map((tpl) => (
+                <TouchableOpacity
+                  key={tpl.label}
+                  onPress={() =>
+                    setWishText(tpl.text.replace('[Name]', composerOcc?.contactName || 'Friend'))
+                  }
+                  style={{
+                    backgroundColor: palette.inputBg,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 10,
+                  }}
+                >
+                  <Text style={{ color: palette.tealText, fontSize: 11, fontWeight: '700' }}>
+                    {tpl.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
 
             {wishLoading && <ActivityIndicator size="small" color={palette.teal} />}
 
@@ -1038,6 +1236,17 @@ function KeePupNativeApp() {
                   </Text>
                 </TouchableOpacity>
               ))}
+              <TouchableOpacity
+                onPress={() => void Share.share({ message: wishText })}
+                style={{
+                  backgroundColor: palette.inputBg,
+                  borderRadius: 12,
+                  paddingHorizontal: 14,
+                  justifyContent: 'center',
+                }}
+              >
+                <Share2 size={17} color={palette.teal} />
+              </TouchableOpacity>
             </View>
           </View>
         </View>

@@ -1118,7 +1118,13 @@ function KeePupShell() {
               </button>
 
               {notifOpen && (
-                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 sm:w-80 rounded-2xl border border-slate-200 dark:border-teal-500/25 bg-white dark:bg-[#07151a] shadow-2xl p-4 z-50 space-y-3">
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setNotifOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 sm:w-80 rounded-2xl border border-slate-200 dark:border-teal-500/25 bg-white dark:bg-[#07151a] shadow-2xl p-4 z-50 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-900 dark:text-white">
                       Notifications &amp; Support
@@ -1199,6 +1205,7 @@ function KeePupShell() {
                     </button>
                   </div>
                 </div>
+                </>
               )}
             </div>
 

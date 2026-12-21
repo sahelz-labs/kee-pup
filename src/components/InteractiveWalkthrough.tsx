@@ -38,7 +38,7 @@ const STEPS: WalkthroughStep[] = [
     subtitle: 'Step 2 of 6 · People & Contacts',
     description:
       'Keep friends & family strictly separate from customers & clients. Add contacts manually, import CSV/.vcf spreadsheets, or export anytime.',
-    tip: 'Free includes up to 10 contacts; Pro unlocks unlimited contacts.',
+    tip: 'Free includes up to your admin-configured free contact quota; Pro unlocks unlimited contacts.',
     icon: <Users className="w-5 h-5 text-teal-600 dark:text-teal-400" />,
   },
   {

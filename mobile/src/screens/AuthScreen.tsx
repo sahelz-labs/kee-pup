@@ -11,7 +11,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { makeRedirectUri } from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import {
   createUserWithEmailAndPassword,
@@ -44,24 +43,27 @@ function GoogleButton({
   onNotice: (msg: string, tone?: 'ok' | 'err') => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const redirectUri = makeRedirectUri({ scheme: 'com.sahelzlabs.keepup' });
   const [req, res, promptAsync] = Google.useIdTokenAuthRequest({
     androidClientId: androidClientId || undefined,
     webClientId: webClientId || undefined,
-    redirectUri,
+    selectAccount: true,
   });
 
   useEffect(() => {
-    if (res?.type === 'success' && res.params?.id_token) {
+    const idToken = res?.type === 'success' ? (res.params?.id_token || res.authentication?.idToken) : undefined;
+    if (res?.type === 'success' && idToken) {
       setBusy(true);
-      const cred = GoogleAuthProvider.credential(res.params.id_token);
+      const cred = GoogleAuthProvider.credential(idToken);
       signInWithCredential(auth, cred)
         .catch((err) => {
           onNotice(err instanceof Error ? err.message : 'Google Sign-In failed.', 'err');
         })
         .finally(() => setBusy(false));
     } else if (res?.type === 'error') {
-      onNotice('Google Sign-In was cancelled or could not complete.', 'err');
+      onNotice(
+        'Google Sign-In could not complete. Enable Custom URI scheme on your Android OAuth client or use Email Sign-In below.',
+        'err',
+      );
     }
   }, [res, onNotice]);
 

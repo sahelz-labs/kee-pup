@@ -134,7 +134,7 @@ export async function ensureFreeTrial(uid: string): Promise<UserSubscription> {
     activatedAtIso: now.toISOString(),
     autoRenewConsentAtIso: '',
     paymentStatus: 'free_tier',
-    paymentMethodLabel: 'Free Tier (Up to 10 Contacts)',
+    paymentMethodLabel: 'Free Forever Plan',
     lastTransactionId: '',
     verificationSignature: '',
     renewalReminderDaysBefore: 5,
