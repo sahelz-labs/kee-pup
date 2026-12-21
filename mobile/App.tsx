@@ -1,233 +1,241 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  BackHandler,
-  Linking,
-  Platform,
+  Modal,
   ScrollView,
-  StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { makeRedirectUri } from 'expo-auth-session';
-import * as Google from 'expo-auth-session/providers/google';
 import * as Contacts from 'expo-contacts';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import * as WebBrowser from 'expo-web-browser';
-import { Bell, Camera, CheckCircle2, RefreshCw, ShieldCheck, Users, WifiOff } from 'lucide-react-native';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import {
+  Bell,
+  Calendar,
+  Camera,
+  CheckCircle2,
+  Home,
+  Moon,
+  Plus,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Users,
+  WifiOff,
+  X,
+} from 'lucide-react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-const NativeWebView = WebView as unknown as React.ComponentType<Record<string, unknown>>;
 import { OnboardingCarousel } from './src/components/OnboardingCarousel';
 import { API_BASE_URL } from './src/config';
-import { importPhoneContacts, requestAndroidNotificationPermission, scheduleOfflineOccasionReminders } from './src/services/native';
+import { auth, db } from './src/firebase';
+import { AgentTab } from './src/screens/AgentTab';
+import { AuthScreen } from './src/screens/AuthScreen';
+import { ContactsTab } from './src/screens/ContactsTab';
+import { DashboardTab } from './src/screens/DashboardTab';
+import { OccasionsTab } from './src/screens/OccasionsTab';
+import { SettingsTab, type MobileSupportTicket } from './src/screens/SettingsTab';
+import { SetupScreen } from './src/screens/SetupScreen';
+import {
+  apiPost,
+  ensureFreeTrial,
+  ensureUserProfile,
+  loadOfflineCache,
+  loadWorkspace,
+  saveBusinessContact,
+  saveOfflineCache,
+  savePersonalContact,
+} from './src/services/api';
+import {
+  openChannelIntent,
+  requestAndroidNotificationPermission,
+  scheduleOfflineOccasionReminders,
+} from './src/services/native';
 import { useAuroraTheme } from './src/theme';
-
-const OFFLINE_SNAPSHOT_KEY = '@keepup_offline_snapshot';
-
-const NATIVE_SHELL_JS = `
-(function() {
-  try {
-    var meta = document.querySelector('meta[name="viewport"]');
-    if (!meta) {
-      meta = document.createElement('meta');
-      meta.name = 'viewport';
-      document.head.appendChild(meta);
-    }
-    meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
-    var style = document.getElementById('__keepup_native_css');
-    if (!style) {
-      style = document.createElement('style');
-      style.id = '__keepup_native_css';
-      style.textContent = '* { -webkit-tap-highlight-color: transparent; } html, body { overscroll-behavior-y: contain; -webkit-touch-callout: none; }';
-      document.head.appendChild(style);
-    }
-  } catch (e) {}
-})();
-true;
-`;
+import type {
+  BusinessContact,
+  CategoryMode,
+  ChannelType,
+  ContactCategory,
+  PersonalContact,
+  SpecialOccasion,
+  UserProfile,
+  UserSubscription,
+} from './src/types';
 
 WebBrowser.maybeCompleteAuthSession();
 
-const APP_URL = `${API_BASE_URL}/app`;
-
-class AppErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  { error: Error | null }
-> {
-  constructor(props: { children: React.ReactNode }) {
-    super(props);
-    this.state = { error: null };
-  }
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-  render() {
-    if (this.state.error) {
-      return (
-        <SafeAreaView style={{ flex: 1, backgroundColor: '#040d11', justifyContent: 'center', padding: 24 }}>
-          <View
-            style={{
-              backgroundColor: '#091b22',
-              borderRadius: 20,
-              padding: 22,
-              borderWidth: 1,
-              borderColor: 'rgba(20,184,166,0.35)',
-              gap: 12,
-            }}
-          >
-            <Text style={{ color: '#5eead4', fontSize: 12, fontWeight: '800' }}>KEE PUP</Text>
-            <Text style={{ color: '#f1f5f9', fontSize: 17, fontWeight: '800' }}>
-              Something interrupted the screen
-            </Text>
-            <Text style={{ color: '#94a3b8', fontSize: 13 }}>{this.state.error.message}</Text>
-            <TouchableOpacity
-              onPress={() => this.setState({ error: null })}
-              style={{
-                backgroundColor: '#14b8a6',
-                borderRadius: 12,
-                paddingVertical: 13,
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14 }}>Reload App</Text>
-            </TouchableOpacity>
-          </View>
-        </SafeAreaView>
-      );
-    }
-    return this.props.children;
-  }
-}
+type TabId = 'home' | 'contacts' | 'agent' | 'occasions' | 'settings';
 
 export default function App() {
   return (
     <SafeAreaProvider style={{ flex: 1, backgroundColor: '#040d11' }}>
-      <AppErrorBoundary>
-        <KeePupNativeShell />
-      </AppErrorBoundary>
+      <KeePupNativeApp />
     </SafeAreaProvider>
   );
 }
 
-function NativeGoogleAuthHelper({
-  androidClientId,
-  webClientId,
-  triggerRef,
-  onIdToken,
-  onNotice,
-}: {
-  androidClientId: string;
-  webClientId: string;
-  triggerRef: React.MutableRefObject<(() => void) | null>;
-  onIdToken: (idToken: string) => void;
-  onNotice: (text: string, tone?: 'ok' | 'err') => void;
-}) {
-  const [req, res, promptAsync] = Google.useIdTokenAuthRequest({
-    androidClientId: androidClientId || undefined,
-    webClientId: webClientId || undefined,
-    redirectUri: makeRedirectUri({
-      native: 'com.sahelzlabs.keepup:/oauthredirect',
-    }),
-  });
+function KeePupNativeApp() {
+  const { palette, setMode } = useAuroraTheme('auto');
 
-  useEffect(() => {
-    triggerRef.current = () => {
-      if (!req) {
-        onNotice('Google Sign-In is still initializing. Please try again in a second.', 'err');
-        return;
-      }
-      void promptAsync();
-    };
-  }, [req, promptAsync, triggerRef, onNotice]);
-
-  useEffect(() => {
-    if (res?.type === 'success' && res.params?.id_token) {
-      onIdToken(res.params.id_token);
-    } else if (res?.type === 'error') {
-      onNotice('Google Sign-In was cancelled or could not complete.', 'err');
-    }
-  }, [res, onIdToken, onNotice]);
-
-  return null;
-}
-
-function KeePupNativeShell() {
-  const { palette } = useAuroraTheme('auto');
-  const webRef = useRef<{
-    goBack: () => void;
-    reload: () => void;
-    injectJavaScript: (script: string) => void;
-  } | null>(null);
-  const googleTriggerRef = useRef<(() => void) | null>(null);
-
-  const [step, setStep] = useState<'loading' | 'onboarding' | 'permissions' | 'app'>('loading');
-  const [canGoBack, setCanGoBack] = useState(false);
-  const [webLoading, setWebLoading] = useState(true);
-  const [webError, setWebError] = useState(false);
+  const [bootReady, setBootReady] = useState(false);
+  const [onboarded, setOnboarded] = useState(false);
+  const [permsDone, setPermsDone] = useState(false);
   const [permsBusy, setPermsBusy] = useState(false);
+
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  const [personalContacts, setPersonalContacts] = useState<PersonalContact[]>([]);
+  const [businessContacts, setBusinessContacts] = useState<BusinessContact[]>([]);
+  const [occasions, setOccasions] = useState<SpecialOccasion[]>([]);
+
+  const [supportTickets, setSupportTickets] = useState<MobileSupportTicket[]>([]);
+  const [unreadSupport, setUnreadSupport] = useState(0);
+  const [notifModalOpen, setNotifModalOpen] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<TabId>('home');
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
-  const [offlineSnapshot, setOfflineSnapshot] = useState<{
-    contacts: Array<{ id: string; name: string; category: string; relationship: string; phone: string; email: string }>;
-    occasions: Array<{ id: string; title: string; contactName: string; monthDay: string; reminderDaysBefore?: number }>;
-  } | null>(null);
 
-  const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '';
-  const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
-  const googleReady =
-    Platform.OS === 'android'
-      ? Boolean(googleAndroidClientId)
-      : Boolean(googleAndroidClientId || googleWebClientId);
+  // Add Contact Modal
+  const [addOpen, setAddOpen] = useState(false);
+  const [addCat, setAddCat] = useState<ContactCategory>('personal');
+  const [addName, setAddName] = useState('');
+  const [addRel, setAddRel] = useState('');
+  const [addDate, setAddDate] = useState('01-01');
+  const [addPhone, setAddPhone] = useState('');
+  const [addEmail, setAddEmail] = useState('');
+  const [addSaving, setAddSaving] = useState(false);
 
-  const showNotice = (text: string, tone: 'ok' | 'err' = 'ok') => {
+  // AI Wish Composer Modal
+  const [composerOcc, setComposerOcc] = useState<SpecialOccasion | null>(null);
+  const [wishText, setWishText] = useState('');
+  const [wishLoading, setWishLoading] = useState(false);
+
+  const showNotice = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
     setNotice({ text, tone });
     setTimeout(() => setNotice(null), 4000);
-  };
-
-  useEffect(() => {
-    void (async () => {
-      const [onb, permDone, cachedSnap] = await Promise.all([
-        AsyncStorage.getItem('@keepup_onboarded'),
-        AsyncStorage.getItem('@keepup_perms_done'),
-        AsyncStorage.getItem(OFFLINE_SNAPSHOT_KEY),
-      ]);
-      if (cachedSnap) {
-        try {
-          setOfflineSnapshot(JSON.parse(cachedSnap));
-        } catch {
-          // ignore
-        }
-      }
-      if (onb !== 'true') {
-        setStep('onboarding');
-      } else if (permDone !== 'true') {
-        setStep('permissions');
-      } else {
-        setStep('app');
-      }
-    })();
   }, []);
 
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (step === 'app' && canGoBack && webRef.current) {
-        webRef.current.goBack();
-        return true;
-      }
-      return false;
-    });
+    void (async () => {
+      const [onb, prm] = await Promise.all([
+        AsyncStorage.getItem('@keepup_onboarded'),
+        AsyncStorage.getItem('@keepup_perms_done'),
+      ]);
+      setOnboarded(onb === 'true');
+      setPermsDone(prm === 'true');
+      setBootReady(true);
+    })();
+
     const notifSub = Notifications.addNotificationResponseReceivedListener(() => {
-      webRef.current?.injectJavaScript("window.__keepupOpenSection?.('occasions'); true;");
+      setActiveTab('occasions');
     });
-    return () => {
-      sub.remove();
-      notifSub.remove();
-    };
-  }, [step, canGoBack]);
+    return () => notifSub.remove();
+  }, []);
+
+  const refreshSupport = useCallback(async () => {
+    if (!auth.currentUser) return;
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch(`${API_BASE_URL}/api/support/tickets`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          tickets: MobileSupportTicket[];
+          unreadReplies: number;
+        };
+        setSupportTickets(data.tickets || []);
+        setUnreadSupport(data.unreadReplies || 0);
+      }
+    } catch {
+      // non-fatal offline
+    }
+  }, []);
+
+  const loadUserWorkspace = useCallback(
+    async (firebaseUser: User) => {
+      setLoadingWorkspace(true);
+      try {
+        const [prof, sub, ws] = await Promise.all([
+          ensureUserProfile(
+            firebaseUser.uid,
+            firebaseUser.email || '',
+            firebaseUser.displayName || '',
+            firebaseUser.photoURL || '',
+          ),
+          ensureFreeTrial(firebaseUser.uid),
+          loadWorkspace(firebaseUser.uid),
+        ]);
+        setProfile(prof);
+        setSubscription(ws.subscription || sub);
+        setPersonalContacts(ws.personalContacts);
+        setBusinessContacts(ws.businessContacts);
+        setOccasions(ws.occasions);
+        setIsOffline(false);
+
+        await saveOfflineCache(firebaseUser.uid, {
+          profile: prof,
+          subscription: ws.subscription || sub,
+          personalContacts: ws.personalContacts,
+          businessContacts: ws.businessContacts,
+          occasions: ws.occasions,
+        });
+        void scheduleOfflineOccasionReminders(ws.occasions);
+        void refreshSupport();
+      } catch {
+        const cached = await loadOfflineCache<{
+          profile: UserProfile;
+          subscription: UserSubscription | null;
+          personalContacts: PersonalContact[];
+          businessContacts: BusinessContact[];
+          occasions: SpecialOccasion[];
+        }>(firebaseUser.uid);
+        if (cached) {
+          setProfile(cached.profile);
+          setSubscription(cached.subscription);
+          setPersonalContacts(cached.personalContacts);
+          setBusinessContacts(cached.businessContacts);
+          setOccasions(cached.occasions);
+          setIsOffline(true);
+        } else {
+          showNotice('Could not sync workspace. Check your connection and retry.', 'err');
+        }
+      } finally {
+        setLoadingWorkspace(false);
+      }
+    },
+    [refreshSupport, showNotice],
+  );
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      if (u) {
+        await loadUserWorkspace(u);
+      } else {
+        setProfile(null);
+        setSubscription(null);
+        setPersonalContacts([]);
+        setBusinessContacts([]);
+        setOccasions([]);
+      }
+      setAuthReady(true);
+    });
+    return unsub;
+  }, [loadUserWorkspace]);
 
   const handleGrantPermissions = async () => {
     setPermsBusy(true);
@@ -238,64 +246,170 @@ function KeePupNativeShell() {
     } finally {
       await AsyncStorage.setItem('@keepup_perms_done', 'true');
       setPermsBusy(false);
-      setStep('app');
+      setPermsDone(true);
     }
   };
 
-  const handleWebMessage = async (event: WebViewMessageEvent) => {
+  const handleCompleteSetup = async (opts: {
+    categoryMode: CategoryMode;
+    reminderDaysBefore: number;
+    voiceBriefingEnabled: boolean;
+  }) => {
+    if (!user || !profile) return;
+    await updateDoc(doc(db, 'users', user.uid), {
+      ...opts,
+      updatedAt: serverTimestamp(),
+    });
+    const updated = { ...profile, ...opts };
+    setProfile(updated);
+    void apiPost('/api/notifications/activity-email', {
+      subject: 'Welcome to Kee Pup by Sahelz Labs!',
+      heading: `Welcome, ${updated.displayName || 'Friend'}!`,
+      body: 'Your Android & Web relationship workspace is ready. Add your first contacts and never miss a meaningful moment.',
+    }).catch(() => undefined);
+  };
+
+  const handleSaveProfile = async (updates: Partial<UserProfile>) => {
+    if (!user || !profile) return;
+    await updateDoc(doc(db, 'users', user.uid), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+    setProfile({ ...profile, ...updates });
+  };
+
+  const handleAddContact = async () => {
+    if (!user || !addName.trim()) return;
+    setAddSaving(true);
     try {
-      const payload = JSON.parse(event.nativeEvent.data) as { type?: string };
-      if (payload.type === 'REQUEST_GOOGLE_SIGN_IN') {
-        if (!googleReady || !googleTriggerRef.current) {
-          showNotice('Google Sign-In client ID is not configured yet.', 'err');
-          return;
-        }
-        googleTriggerRef.current();
-      } else if (payload.type === 'IMPORT_PHONE_CONTACTS') {
-        try {
-          const rows = await importPhoneContacts(50);
-          if (rows.length === 0) {
-            showNotice('No contacts with names were found on your phone.', 'err');
-            webRef.current?.injectJavaScript('window.__keepupNativeContactsImport?.([]); true;');
-            return;
-          }
-          const json = JSON.stringify(rows).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-          webRef.current?.injectJavaScript(
-            `window.__keepupNativeContactsImport?.(JSON.parse('${json}')); true;`,
-          );
-          showNotice(`Imported ${rows.length} contacts from your phone!`, 'ok');
-        } catch (err) {
-          showNotice(
-            err instanceof Error ? err.message : 'Please allow Contacts permission in Android Settings.',
-            'err',
-          );
-          webRef.current?.injectJavaScript('window.__keepupNativeContactsImport?.([]); true;');
-        }
-      } else if (payload.type === 'SYNC_OFFLINE_CACHE') {
-        const snap = (payload as { payload?: typeof offlineSnapshot }).payload;
-        if (snap) {
-          setOfflineSnapshot(snap);
-          void AsyncStorage.setItem(OFFLINE_SNAPSHOT_KEY, JSON.stringify(snap));
-          if (Array.isArray(snap.occasions)) {
-            void scheduleOfflineOccasionReminders(snap.occasions);
-          }
-        }
+      if (addCat === 'personal') {
+        await savePersonalContact(user.uid, {
+          name: addName.trim(),
+          relationship: addRel.trim() || 'Friend',
+          importantDate: addDate.trim() || '01-01',
+          importantDateLabel: 'Birthday',
+          importantDateYear: '',
+          memories: '',
+          phone: addPhone.trim(),
+          email: addEmail.trim(),
+          socialMedia: '',
+          giftIdeas: '',
+          location: '',
+        });
+      } else {
+        await saveBusinessContact(user.uid, {
+          name: addName.trim(),
+          businessName: addName.trim(),
+          relationship: addRel.trim() || 'Client',
+          importantDate: addDate.trim() || '01-01',
+          importantDateLabel: 'Client Milestone',
+          importantDateYear: '',
+          businessNotes: '',
+          phone: addPhone.trim(),
+          email: addEmail.trim(),
+          channels: '',
+          accountTier: 'Standard',
+        });
       }
+      setAddName('');
+      setAddRel('');
+      setAddPhone('');
+      setAddEmail('');
+      setAddOpen(false);
+      await loadUserWorkspace(user);
+      showNotice('Contact & occasion saved!', 'ok');
     } catch {
-      // Ignore non-JSON messages
+      showNotice('Could not save contact.', 'err');
+    } finally {
+      setAddSaving(false);
     }
   };
 
-  if (step === 'loading') {
+  const openComposer = async (occ: SpecialOccasion) => {
+    setComposerOcc(occ);
+    setWishText(`Happy ${occ.occasionType}, ${occ.contactName}! Wishing you all the very best.`);
+    setWishLoading(true);
+    try {
+      const res = await apiPost<{ message?: string }>('/api/ai/generate-message', {
+        contactName: occ.contactName,
+        occasionTitle: occ.title,
+        occasionType: occ.occasionType,
+        category: occ.category,
+        channel: occ.preferredChannel,
+      });
+      if (res.message) setWishText(res.message);
+    } catch {
+      // keep fallback draft
+    } finally {
+      setWishLoading(false);
+    }
+  };
+
+  const sendComposerWish = async (channel: ChannelType) => {
+    if (!composerOcc) return;
+    const contact =
+      composerOcc.category === 'personal'
+        ? personalContacts.find((c) => c.id === composerOcc.contactId)
+        : businessContacts.find((c) => c.id === composerOcc.contactId);
+    await openChannelIntent({
+      channel,
+      phone: contact?.phone,
+      email: contact?.email,
+      subject: composerOcc.title,
+      body: wishText,
+    });
+    setComposerOcc(null);
+  };
+
+  const markTicketRead = async (id: string) => {
+    if (!auth.currentUser) return;
+    try {
+      const token = await auth.currentUser.getIdToken();
+      await fetch(`${API_BASE_URL}/api/support/tickets/${encodeURIComponent(id)}/read`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      await refreshSupport();
+    } catch {
+      // ignore
+    }
+  };
+
+  const NoticeBanner = notice ? (
+    <View
+      style={{
+        position: 'absolute',
+        top: 52,
+        left: 16,
+        right: 16,
+        zIndex: 80,
+        backgroundColor: palette.card,
+        borderColor: notice.tone === 'err' ? '#ef4444' : palette.teal,
+        borderWidth: 1.5,
+        borderRadius: 16,
+        padding: 14,
+        elevation: 8,
+      }}
+    >
+      <Text style={{ color: palette.text, fontSize: 13, fontWeight: '700' }}>{notice.text}</Text>
+    </View>
+  ) : null;
+
+  if (!bootReady || !authReady || (user && loadingWorkspace && !profile)) {
     return (
-      <SafeAreaView style={[styles.center, { backgroundColor: palette.bg }]}>
+      <SafeAreaView
+        style={{ flex: 1, backgroundColor: palette.bg, alignItems: 'center', justifyContent: 'center', gap: 12 }}
+      >
         <StatusBar style={palette.isDark ? 'light' : 'dark'} />
         <ActivityIndicator size="large" color={palette.teal} />
+        <Text style={{ color: palette.textMuted, fontSize: 13, fontWeight: '600' }}>
+          Loading Kee Pup...
+        </Text>
       </SafeAreaView>
     );
   }
 
-  if (step === 'onboarding') {
+  if (!onboarded) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }} edges={['top', 'bottom']}>
         <StatusBar style={palette.isDark ? 'light' : 'dark'} />
@@ -303,14 +417,14 @@ function KeePupNativeShell() {
           palette={palette}
           onFinish={() => {
             void AsyncStorage.setItem('@keepup_onboarded', 'true');
-            setStep('permissions');
+            setOnboarded(true);
           }}
         />
       </SafeAreaView>
     );
   }
 
-  if (step === 'permissions') {
+  if (!permsDone) {
     return (
       <SafeAreaView
         style={{ flex: 1, backgroundColor: palette.bg, justifyContent: 'center', padding: 24 }}
@@ -350,11 +464,6 @@ function KeePupNativeShell() {
             </View>
           </View>
 
-          <Text style={{ color: palette.textMuted, fontSize: 13, lineHeight: 19 }}>
-            Allow these permissions once so Kee Pup can remind you on time, import contacts from
-            your phone, and scan written lists.
-          </Text>
-
           {[
             { icon: Bell, title: 'Notifications', desc: 'Get reminded 2 days before birthdays & milestones.' },
             { icon: Users, title: 'Phone Contacts', desc: 'Import friends and clients in one tap.' },
@@ -386,7 +495,6 @@ function KeePupNativeShell() {
           })}
 
           <TouchableOpacity
-            activeOpacity={0.85}
             disabled={permsBusy}
             onPress={handleGrantPermissions}
             style={{
@@ -394,20 +502,18 @@ function KeePupNativeShell() {
               borderRadius: 14,
               paddingVertical: 15,
               alignItems: 'center',
-              marginTop: 4,
             }}
           >
             <Text style={{ color: '#fff', fontSize: 15, fontWeight: '800' }}>
-              {permsBusy ? 'Setting up...' : 'Allow & Open Kee Pup'}
+              {permsBusy ? 'Setting up...' : 'Allow & Continue'}
             </Text>
           </TouchableOpacity>
-
           <TouchableOpacity
             onPress={() => {
               void AsyncStorage.setItem('@keepup_perms_done', 'true');
-              setStep('app');
+              setPermsDone(true);
             }}
-            style={{ alignItems: 'center', paddingVertical: 6 }}
+            style={{ alignItems: 'center', paddingVertical: 4 }}
           >
             <Text style={{ color: palette.textMuted, fontSize: 13, fontWeight: '600' }}>
               Skip for now
@@ -418,262 +524,469 @@ function KeePupNativeShell() {
     );
   }
 
+  if (!user) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }} edges={['top', 'bottom']}>
+        <StatusBar style={palette.isDark ? 'light' : 'dark'} />
+        {NoticeBanner}
+        <AuthScreen palette={palette} onNotice={showNotice} />
+      </SafeAreaView>
+    );
+  }
+
+  if (profile && profile.categoryMode === 'unset') {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }} edges={['top', 'bottom']}>
+        <StatusBar style={palette.isDark ? 'light' : 'dark'} />
+        {NoticeBanner}
+        <SetupScreen
+          palette={palette}
+          displayName={profile.displayName}
+          onComplete={handleCompleteSetup}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  const navItems: Array<{ id: TabId; label: string; icon: typeof Home }> = [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'contacts', label: 'Contacts', icon: Users },
+    { id: 'agent', label: 'AI Agent', icon: Sparkles },
+    { id: 'occasions', label: 'Occasions', icon: Calendar },
+    { id: 'settings', label: 'Settings', icon: Settings },
+  ];
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }} edges={['top', 'bottom']}>
       <StatusBar style={palette.isDark ? 'light' : 'dark'} />
+      {NoticeBanner}
 
-      {googleReady && (
-        <NativeGoogleAuthHelper
-          androidClientId={googleAndroidClientId}
-          webClientId={googleWebClientId}
-          triggerRef={googleTriggerRef}
-          onNotice={showNotice}
-          onIdToken={(idToken) => {
-            const safeToken = idToken.replace(/'/g, "\\'");
-            webRef.current?.injectJavaScript(
-              `window.__keepupNativeGoogleSignIn?.('${safeToken}'); true;`,
-            );
-          }}
-        />
-      )}
+      {/* Top Native App Header */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingHorizontal: 16,
+          paddingVertical: 12,
+          borderBottomWidth: 1,
+          borderBottomColor: palette.cardBorder,
+          backgroundColor: palette.navBg,
+        }}
+      >
+        <View>
+          <Text style={{ color: palette.tealText, fontSize: 10, fontWeight: '800', letterSpacing: 1.2 }}>
+            KEE PUP
+          </Text>
+          <Text style={{ color: palette.text, fontSize: 18, fontWeight: '900' }}>
+            {navItems.find((n) => n.id === activeTab)?.label}
+          </Text>
+        </View>
 
-      {notice && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => setNotifModalOpen(true)}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              backgroundColor: palette.card,
+              borderColor: palette.cardBorder,
+              borderWidth: 1,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Bell size={17} color={palette.text} />
+            {unreadSupport > 0 && (
+              <View
+                style={{
+                  position: 'absolute',
+                  top: -4,
+                  right: -4,
+                  minWidth: 16,
+                  height: 16,
+                  borderRadius: 8,
+                  backgroundColor: palette.teal,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingHorizontal: 4,
+                }}
+              >
+                <Text style={{ color: '#fff', fontSize: 10, fontWeight: '900' }}>{unreadSupport}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setMode(palette.isDark ? 'light' : 'dark')}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              backgroundColor: palette.card,
+              borderColor: palette.cardBorder,
+              borderWidth: 1,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {palette.isDark ? <Sun size={17} color="#fbbf24" /> : <Moon size={17} color={palette.teal} />}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setAddOpen(true)}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              backgroundColor: palette.teal,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Plus size={18} color="#fff" />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {isOffline && (
         <View
           style={{
-            position: 'absolute',
-            top: 48,
-            left: 16,
-            right: 16,
-            zIndex: 50,
-            backgroundColor: palette.card,
-            borderColor: notice.tone === 'err' ? '#ef4444' : palette.teal,
-            borderWidth: 1,
-            borderRadius: 16,
-            padding: 14,
-            elevation: 8,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            backgroundColor: palette.tealSoft,
+            paddingVertical: 7,
           }}
         >
-          <Text style={{ color: palette.text, fontSize: 13, fontWeight: '700' }}>
-            {notice.text}
+          <WifiOff size={14} color={palette.teal} />
+          <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
+            Offline Mode — Viewing Cached Data &amp; Local Reminders
           </Text>
         </View>
       )}
 
-      {webError ? (
-        <ScrollView
-          style={{ flex: 1, backgroundColor: palette.bg }}
-          contentContainerStyle={{ padding: 20, gap: 16 }}
-        >
+      {/* Main Content */}
+      <View style={{ flex: 1 }}>
+        {activeTab === 'home' && profile && (
+          <DashboardTab
+            palette={palette}
+            profile={profile}
+            subscription={subscription}
+            personalContacts={personalContacts}
+            businessContacts={businessContacts}
+            occasions={occasions}
+            onOpenComposer={(o) => void openComposer(o)}
+            onOpenAgent={() => setActiveTab('agent')}
+            onOpenOccasions={() => setActiveTab('occasions')}
+            onOpenPlans={() => setActiveTab('settings')}
+            onNotice={showNotice}
+          />
+        )}
+        {activeTab === 'contacts' && (
+          <ContactsTab
+            palette={palette}
+            uid={user.uid}
+            personalContacts={personalContacts}
+            businessContacts={businessContacts}
+            onRefresh={() => loadUserWorkspace(user)}
+            onOpenAdd={(cat) => {
+              setAddCat(cat);
+              setAddOpen(true);
+            }}
+            onNotice={showNotice}
+          />
+        )}
+        {activeTab === 'agent' && profile && (
+          <AgentTab
+            palette={palette}
+            profile={profile}
+            personalContacts={personalContacts}
+            businessContacts={businessContacts}
+            occasions={occasions}
+            onNotice={showNotice}
+          />
+        )}
+        {activeTab === 'occasions' && (
+          <OccasionsTab
+            palette={palette}
+            occasions={occasions}
+            onOpenComposer={(o) => void openComposer(o)}
+            onNotice={showNotice}
+          />
+        )}
+        {activeTab === 'settings' && profile && (
+          <SettingsTab
+            palette={palette}
+            profile={profile}
+            subscription={subscription}
+            supportTickets={supportTickets}
+            onSaveProfile={handleSaveProfile}
+            onRefreshSupport={refreshSupport}
+            onMarkTicketRead={markTicketRead}
+            onReplayOnboarding={() => setOnboarded(false)}
+            onSignOut={() => signOut(auth)}
+            onNotice={showNotice}
+          />
+        )}
+      </View>
+
+      {/* Bottom Native Tab Bar */}
+      <View
+        style={{
+          flexDirection: 'row',
+          borderTopWidth: 1,
+          borderTopColor: palette.cardBorder,
+          backgroundColor: palette.navBg,
+          paddingTop: 8,
+          paddingBottom: 8,
+        }}
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <TouchableOpacity
+              key={item.id}
+              onPress={() => setActiveTab(item.id)}
+              style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 }}
+            >
+              <Icon size={20} color={active ? palette.teal : palette.textMuted} />
+              <Text
+                style={{
+                  color: active ? palette.tealText : palette.textMuted,
+                  fontSize: 10,
+                  fontWeight: active ? '800' : '600',
+                }}
+              >
+                {item.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Notifications & Support Modal */}
+      <Modal visible={notifModalOpen} transparent animationType="slide">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
           <View
             style={{
               backgroundColor: palette.card,
-              borderColor: palette.cardBorder,
-              borderWidth: 1,
-              borderRadius: 20,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
               padding: 20,
-              alignItems: 'center',
-              gap: 10,
+              maxHeight: '75%',
+              gap: 12,
             }}
           >
-            <WifiOff size={34} color={palette.teal} />
-            <Text style={{ color: palette.text, fontSize: 17, fontWeight: '800', textAlign: 'center' }}>
-              Offline Mode Active
-            </Text>
-            <Text style={{ color: palette.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 19 }}>
-              {offlineSnapshot
-                ? 'You are offline, but your local Kee Pup reminders and cached contacts remain ready below.'
-                : 'Kee Pup needs an internet connection on first sync. Connect to Wi-Fi or mobile data and tap Retry.'}
-            </Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ color: palette.text, fontSize: 17, fontWeight: '900' }}>
+                Notifications &amp; Support
+              </Text>
+              <TouchableOpacity onPress={() => setNotifModalOpen(false)}>
+                <X size={20} color={palette.textMuted} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 10 }}>
+              {supportTickets
+                .filter((t) => Boolean(t.adminReply))
+                .map((t) => (
+                  <TouchableOpacity
+                    key={t.id}
+                    onPress={async () => {
+                      setNotifModalOpen(false);
+                      if (!t.userReadReply) await markTicketRead(t.id);
+                      setActiveTab('settings');
+                    }}
+                    style={{
+                      backgroundColor: t.userReadReply ? palette.inputBg : palette.tealSoft,
+                      borderRadius: 14,
+                      padding: 13,
+                      gap: 4,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 13, fontWeight: '800' }}>
+                      Support Reply: {t.subject}
+                    </Text>
+                    <Text style={{ color: palette.textMuted, fontSize: 12 }}>{t.adminReply}</Text>
+                  </TouchableOpacity>
+                ))}
+              {supportTickets.filter((t) => Boolean(t.adminReply)).length === 0 && (
+                <Text style={{ color: palette.textMuted, fontSize: 13 }}>
+                  No new support replies yet. Check Occasions for your upcoming reminders!
+                </Text>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Add Contact Modal */}
+      <Modal visible={addOpen} transparent animationType="slide">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
+          <View
+            style={{
+              backgroundColor: palette.card,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 20,
+              gap: 11,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ color: palette.text, fontSize: 17, fontWeight: '900' }}>Add Contact</Text>
+              <TouchableOpacity onPress={() => setAddOpen(false)}>
+                <X size={20} color={palette.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {(['personal', 'business'] as ContactCategory[]).map((c) => (
+                <TouchableOpacity
+                  key={c}
+                  onPress={() => setAddCat(c)}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 9,
+                    borderRadius: 10,
+                    alignItems: 'center',
+                    backgroundColor: addCat === c ? palette.teal : palette.inputBg,
+                  }}
+                >
+                  <Text style={{ color: addCat === c ? '#fff' : palette.text, fontWeight: '700', fontSize: 12 }}>
+                    {c === 'personal' ? 'Personal' : 'Business'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TextInput
+              value={addName}
+              onChangeText={setAddName}
+              placeholder="Full name"
+              placeholderTextColor={palette.textMuted}
+              style={{ backgroundColor: palette.inputBg, color: palette.text, borderRadius: 12, padding: 12 }}
+            />
+            <TextInput
+              value={addRel}
+              onChangeText={setAddRel}
+              placeholder={addCat === 'personal' ? 'Relationship (e.g., Friend, Mom)' : 'Role / Company'}
+              placeholderTextColor={palette.textMuted}
+              style={{ backgroundColor: palette.inputBg, color: palette.text, borderRadius: 12, padding: 12 }}
+            />
+            <TextInput
+              value={addDate}
+              onChangeText={setAddDate}
+              placeholder="Important Date (MM-DD, e.g. 08-15)"
+              placeholderTextColor={palette.textMuted}
+              style={{ backgroundColor: palette.inputBg, color: palette.text, borderRadius: 12, padding: 12 }}
+            />
+            <TextInput
+              value={addPhone}
+              onChangeText={setAddPhone}
+              placeholder="Phone / WhatsApp (optional)"
+              placeholderTextColor={palette.textMuted}
+              keyboardType="phone-pad"
+              style={{ backgroundColor: palette.inputBg, color: palette.text, borderRadius: 12, padding: 12 }}
+            />
+            <TextInput
+              value={addEmail}
+              onChangeText={setAddEmail}
+              placeholder="Email (optional)"
+              placeholderTextColor={palette.textMuted}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              style={{ backgroundColor: palette.inputBg, color: palette.text, borderRadius: 12, padding: 12 }}
+            />
+
             <TouchableOpacity
-              onPress={() => {
-                setWebError(false);
-                setWebLoading(true);
-                webRef.current?.reload();
-              }}
+              disabled={addSaving || !addName.trim()}
+              onPress={handleAddContact}
               style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 8,
                 backgroundColor: palette.teal,
-                borderRadius: 12,
-                paddingHorizontal: 20,
-                paddingVertical: 11,
-                marginTop: 4,
+                borderRadius: 13,
+                paddingVertical: 14,
+                alignItems: 'center',
               }}
             >
-              <RefreshCw size={15} color="#fff" />
-              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Reconnect & Sync</Text>
+              <Text style={{ color: '#fff', fontSize: 14, fontWeight: '800' }}>
+                {addSaving ? 'Saving...' : 'Save Contact'}
+              </Text>
             </TouchableOpacity>
           </View>
+        </View>
+      </Modal>
 
-          {offlineSnapshot && offlineSnapshot.occasions.length > 0 && (
-            <View style={{ gap: 10 }}>
-              <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>
-                UPCOMING OCCASIONS (CACHED)
+      {/* AI Wish Composer Modal */}
+      <Modal visible={Boolean(composerOcc)} transparent animationType="slide">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
+          <View
+            style={{
+              backgroundColor: palette.card,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 20,
+              gap: 12,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ color: palette.text, fontSize: 16, fontWeight: '900', flex: 1 }}>
+                {composerOcc?.title}
               </Text>
-              {offlineSnapshot.occasions.slice(0, 12).map((occ) => (
-                <View
-                  key={occ.id}
+              <TouchableOpacity onPress={() => setComposerOcc(null)}>
+                <X size={20} color={palette.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {wishLoading && <ActivityIndicator size="small" color={palette.teal} />}
+
+            <TextInput
+              value={wishText}
+              onChangeText={setWishText}
+              multiline
+              numberOfLines={4}
+              style={{
+                backgroundColor: palette.inputBg,
+                color: palette.text,
+                borderRadius: 14,
+                padding: 13,
+                minHeight: 110,
+                textAlignVertical: 'top',
+                fontSize: 14,
+              }}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {(['whatsapp', 'sms', 'email'] as ChannelType[]).map((ch) => (
+                <TouchableOpacity
+                  key={ch}
+                  onPress={() => void sendComposerWish(ch)}
                   style={{
-                    backgroundColor: palette.card,
-                    borderColor: palette.cardBorder,
-                    borderWidth: 1,
-                    borderRadius: 16,
-                    padding: 14,
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
+                    flex: 1,
+                    backgroundColor: ch === 'whatsapp' ? palette.teal : palette.tealSoft,
+                    borderRadius: 12,
+                    paddingVertical: 12,
                     alignItems: 'center',
                   }}
                 >
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700' }}>
-                      {occ.title}
-                    </Text>
-                    <Text style={{ color: palette.textMuted, fontSize: 12 }}>{occ.contactName}</Text>
-                  </View>
-                  <View
+                  <Text
                     style={{
-                      backgroundColor: palette.tealSoft,
-                      paddingHorizontal: 10,
-                      paddingVertical: 5,
-                      borderRadius: 10,
+                      color: ch === 'whatsapp' ? '#fff' : palette.tealText,
+                      fontSize: 12,
+                      fontWeight: '800',
+                      textTransform: 'uppercase',
                     }}
                   >
-                    <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
-                      {occ.monthDay}
-                    </Text>
-                  </View>
-                </View>
+                    {ch}
+                  </Text>
+                </TouchableOpacity>
               ))}
             </View>
-          )}
-
-          {offlineSnapshot && offlineSnapshot.contacts.length > 0 && (
-            <View style={{ gap: 10 }}>
-              <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>
-                SAVED CONTACTS ({offlineSnapshot.contacts.length})
-              </Text>
-              {offlineSnapshot.contacts.slice(0, 20).map((c) => (
-                <View
-                  key={c.id}
-                  style={{
-                    backgroundColor: palette.card,
-                    borderColor: palette.cardBorder,
-                    borderWidth: 1,
-                    borderRadius: 16,
-                    padding: 14,
-                    gap: 8,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700' }}>{c.name}</Text>
-                    <Text style={{ color: palette.textMuted, fontSize: 11 }}>{c.relationship}</Text>
-                  </View>
-                  {(c.phone || c.email) && (
-                    <View style={{ flexDirection: 'row', gap: 10 }}>
-                      {c.phone ? (
-                        <TouchableOpacity
-                          onPress={() => void Linking.openURL(`tel:${c.phone}`)}
-                          style={{
-                            backgroundColor: palette.tealSoft,
-                            paddingHorizontal: 12,
-                            paddingVertical: 6,
-                            borderRadius: 10,
-                          }}
-                        >
-                          <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
-                            Call
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                      {c.phone ? (
-                        <TouchableOpacity
-                          onPress={() => void Linking.openURL(`sms:${c.phone}`)}
-                          style={{
-                            backgroundColor: palette.inputBg,
-                            paddingHorizontal: 12,
-                            paddingVertical: 6,
-                            borderRadius: 10,
-                          }}
-                        >
-                          <Text style={{ color: palette.text, fontSize: 12, fontWeight: '700' }}>
-                            SMS
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  )}
-                </View>
-              ))}
-            </View>
-          )}
-        </ScrollView>
-      ) : (
-        <View style={{ flex: 1 }}>
-          <NativeWebView
-            ref={webRef}
-            source={{ uri: APP_URL }}
-            style={{ flex: 1, backgroundColor: palette.bg }}
-            javaScriptEnabled
-            domStorageEnabled
-            sharedCookiesEnabled
-            thirdPartyCookiesEnabled
-            allowsInlineMediaPlayback
-            mediaPlaybackRequiresUserAction={false}
-            injectedJavaScript={NATIVE_SHELL_JS}
-            overScrollMode="never"
-            bounces={false}
-            onNavigationStateChange={(nav: { canGoBack?: boolean }) =>
-              setCanGoBack(Boolean(nav.canGoBack))
-            }
-            onLoadStart={() => setWebLoading(true)}
-            onLoadEnd={() => setWebLoading(false)}
-            onError={() => {
-              setWebLoading(false);
-              setWebError(true);
-            }}
-            onMessage={handleWebMessage}
-            onShouldStartLoadWithRequest={(req: { url?: string }) => {
-              const url = req.url || '';
-              if (
-                url.startsWith('mailto:') ||
-                url.startsWith('sms:') ||
-                url.startsWith('tel:') ||
-                url.startsWith('https://wa.me/') ||
-                url.startsWith('whatsapp:')
-              ) {
-                void Linking.openURL(url).catch(() =>
-                  showNotice('Could not open external messaging app.', 'err'),
-                );
-                return false;
-              }
-              if (url.startsWith('https://checkout.flutterwave.com')) {
-                void WebBrowser.openBrowserAsync(url);
-                return false;
-              }
-              return true;
-            }}
-          />
-          {webLoading && (
-            <View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                { backgroundColor: palette.bg, alignItems: 'center', justifyContent: 'center', gap: 12 },
-              ]}
-            >
-              <ActivityIndicator size="large" color={palette.teal} />
-              <Text style={{ color: palette.textMuted, fontSize: 13, fontWeight: '600' }}>
-                Loading your Kee Pup workspace...
-              </Text>
-            </View>
-          )}
+          </View>
         </View>
-      )}
+      </Modal>
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-});
