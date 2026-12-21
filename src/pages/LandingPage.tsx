@@ -27,7 +27,7 @@ import { trackPageView } from '../services/analyticsService';
 import { fetchPublicBillingConfig, type PublicBillingConfig } from '../services/adminService';
 
 const HERO_DESK_SRC = '/src/assets/images/keepup_editorial_desk_1796756544867.jpg';
-const COMPANION_MARK_SRC = '/src/assets/images/keepup_companion_mark_1796756545469.jpg';
+const COMPANION_MARK_SRC = '/keepup-logo.jpg';
 
 // Set this to your live Google Play listing URL once published.
 const GOOGLE_PLAY_URL = '';
@@ -165,8 +165,8 @@ const FAQS = [
     a: 'By default, Kee Pup adapts to your local clock—crisp Light mode during the day (06:00–18:59) and calm Dark mode at night (19:00–05:59). You can override it anytime with the header toggle.',
   },
   {
-    q: 'Do I need a credit card for the 30-day trial?',
-    a: 'No. Sign in with Google at /app to start your 30-day free trial immediately. When you upgrade later, web payments are processed securely via Flutterwave (and Google Play Billing on Android).',
+    q: 'How does the Free Tier vs. Pro Trial work?',
+    a: 'You can start on our Free Forever tier with no card required. When you want unlimited contacts, AI Camera Scanning, Voice Briefings, and automated triggers, you can start the Pro Trial (card verified upfront via Flutterwave with an automatic reminder email before billing — cancel anytime).',
   },
 ];
 
@@ -476,16 +476,17 @@ const LandingPage: React.FC = () => {
           >
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-50 dark:bg-teal-950/60 border border-teal-200/80 dark:border-teal-800/70 text-teal-800 dark:text-teal-300 text-xs font-semibold">
               <Zap className="w-3.5 h-3.5" />
-              <span>Web App Live · Android Launching Next</span>
+              <span>Web &amp; Native Android App · By Sahelz Labs</span>
             </div>
 
             <h1 className="mt-4 font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-[1.1]">
-              Never miss a milestone for the people who matter most.
+              Remember. Reach. Stay Close.
             </h1>
 
             <p className="mt-4 sm:mt-5 text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
               Kee Pup keeps your friends and family completely separate from your business clients,
-              reminds you before every big date, and writes thoughtful messages that sound like you.
+              reminds you before every big date (even offline on Android), and writes thoughtful AI
+              wishes that sound like you.
             </p>
 
             <div className="mt-7 flex flex-col sm:flex-row gap-3">
@@ -493,7 +494,7 @@ const LandingPage: React.FC = () => {
                 href="/app"
                 className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-xl shadow-sm transition-all active:scale-[0.99]"
               >
-                <span>Start 30-day free trial</span>
+                <span>Get Started Free</span>
                 <ArrowRight className="w-4 h-4" />
               </a>
 
@@ -540,7 +541,7 @@ const LandingPage: React.FC = () => {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Check className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
-                No card needed for trial
+                Free forever tier · {liveConfig?.trialDays ?? 7}-day Pro Trial
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
@@ -556,45 +557,66 @@ const LandingPage: React.FC = () => {
             transition={{ duration: 0.55, delay: 0.08, ease: 'easeOut' }}
             className="lg:col-span-6 relative"
           >
-            <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg">
-              <div className="aspect-[4/3] w-full overflow-hidden">
-                {!heroFailed ? (
+            <div className="rounded-3xl overflow-hidden border border-teal-500/25 bg-[#061419] text-slate-100 shadow-2xl p-5 sm:p-6 space-y-4">
+              {/* Top App Bar */}
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-teal-500/15">
+                <div className="flex items-center gap-2.5">
                   <img
-                    src={HERO_DESK_SRC}
-                    alt="Handwritten greeting card and relationship journal on a warm oak desk"
-                    onError={() => setHeroFailed(true)}
-                    className="w-full h-full object-cover"
+                    src="/keepup-logo.jpg"
+                    alt="Kee Pup"
+                    className="w-9 h-9 rounded-xl object-cover border border-teal-500/30"
                   />
-                ) : (
-                  <div className="w-full h-full bg-slate-100 dark:bg-slate-900 flex flex-col items-center justify-center p-10 text-center">
-                    <Heart className="w-10 h-10 text-teal-700 dark:text-teal-400 mb-3" />
-                    <p className="font-display text-lg font-semibold">
-                      Thoughtful reminders, zero clutter
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* Compact In-Card Live Preview Bar */}
-              <div className="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
-                    <CalendarDays className="w-4 h-4" />
-                  </div>
                   <div>
-                    <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-                      Upcoming in 2 days · Auto-reminder armed
-                    </p>
-                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Maya’s Birthday · Personalized WhatsApp draft ready
-                    </p>
+                    <p className="text-xs font-bold text-white">Kee Pup Workspace</p>
+                    <p className="text-[11px] text-teal-300">Voice Briefing · Offline Ready</p>
                   </div>
                 </div>
+                <span className="px-2.5 py-1 rounded-full bg-teal-500/15 border border-teal-500/30 text-[11px] font-semibold text-teal-300">
+                  Live Sync
+                </span>
+              </div>
+
+              {/* Hero Briefing Card */}
+              <div className="rounded-2xl bg-gradient-to-br from-teal-900/80 via-[#08242b] to-[#06181e] border border-teal-400/25 p-4 space-y-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-teal-300">
+                  Morning Voice Briefing
+                </p>
+                <p className="font-display text-lg font-bold text-white">
+                  2 Priority Occasions This Week
+                </p>
+                <p className="text-xs text-teal-100/80 leading-relaxed">
+                  “Maya’s Birthday is in 2 days and Apex Studio’s 1-year client anniversary is Friday. Personalized drafts are ready.”
+                </p>
+              </div>
+
+              {/* Personal vs Business Live Cards */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-white/5 border border-white/10 p-3.5 space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-teal-300">
+                    Personal
+                  </p>
+                  <p className="text-sm font-bold text-white">Maya’s Birthday</p>
+                  <p className="text-[11px] text-slate-400">In 2 days · WhatsApp ready</p>
+                </div>
+                <div className="rounded-2xl bg-white/5 border border-white/10 p-3.5 space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                    Business
+                  </p>
+                  <p className="text-sm font-bold text-white">Apex Studio</p>
+                  <p className="text-[11px] text-slate-400">In 5 days · Email armed</p>
+                </div>
+              </div>
+
+              {/* Compact Bottom Action Bar */}
+              <div className="pt-2 flex items-center justify-between gap-3 text-xs">
+                <span className="text-slate-400">
+                  AI Camera Scan · Phone Import · 2-Day Alerts
+                </span>
                 <a
                   href="/app"
-                  className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0"
+                  className="font-semibold text-teal-300 hover:text-teal-200 whitespace-nowrap shrink-0"
                 >
-                  Try in Web App →
+                  Open App →
                 </a>
               </div>
             </div>
@@ -853,7 +875,7 @@ const LandingPage: React.FC = () => {
               Simple Pricing
             </p>
             <h2 className="mt-2 font-display text-2xl sm:text-3xl font-bold">
-              Start free for 30 days
+              Start Free Forever — or Try Pro for {liveConfig?.trialDays ?? 7} Days
             </h2>
             <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-300">
               Upgrade only if Kee Pup earns its place in your routine.

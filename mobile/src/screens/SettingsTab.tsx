@@ -31,6 +31,11 @@ interface Props {
   palette: ThemePalette;
   profile: UserProfile;
   subscription: UserSubscription | null;
+  publicConfig?: {
+    trialDays?: number;
+    monthlyPriceUsd?: number;
+    annualPriceUsd?: number;
+  } | null;
   supportTickets: MobileSupportTicket[];
   onSaveProfile: (updates: Partial<UserProfile>) => Promise<void>;
   onRefreshSupport: () => Promise<void>;
@@ -46,6 +51,7 @@ export const SettingsTab: React.FC<Props> = ({
   palette,
   profile,
   subscription,
+  publicConfig,
   supportTickets,
   onSaveProfile,
   onRefreshSupport,
@@ -276,7 +282,9 @@ export const SettingsTab: React.FC<Props> = ({
             }}
           >
             <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>
-              {upgrading ? 'Opening...' : 'Pro Monthly ($1.50)'}
+              {upgrading
+                ? 'Opening...'
+                : `Pro Monthly ($${(publicConfig?.monthlyPriceUsd ?? 1.5).toFixed(2)})`}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -291,7 +299,7 @@ export const SettingsTab: React.FC<Props> = ({
             }}
           >
             <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800' }}>
-              Pro Annual ($12)
+              {`Pro Annual ($${(publicConfig?.annualPriceUsd ?? 12).toFixed(0)})`}
             </Text>
           </TouchableOpacity>
         </View>

@@ -336,10 +336,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="truncate">
               <span className="font-semibold">
                 {subscription.plan === 'annual'
-                  ? 'Annual Plan'
+                  ? 'Pro Annual'
                   : subscription.plan === 'monthly'
-                    ? 'Monthly Plan'
-                    : '30-Day Free Trial'}
+                    ? 'Pro Monthly'
+                    : subscription.plan === 'free_trial'
+                      ? 'Pro Trial'
+                      : 'Free Plan'}
               </span>
               <span className="text-slate-400 mx-1.5">·</span>
               <span className="text-slate-600 dark:text-slate-300 tabular-nums">

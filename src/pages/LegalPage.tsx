@@ -5,7 +5,7 @@ const CONTACT_EMAIL = 'sahelzlabs@gmail.com';
 const COMPANY_NAME = 'Sahelz Labs';
 const COMPANY_URL = 'https://sahelzlabs.com';
 const LAST_UPDATED = 'December 2026';
-const COMPANION_MARK_SRC = '/src/assets/images/keepup_companion_mark_1796756545469.jpg';
+const COMPANION_MARK_SRC = '/keepup-logo.jpg';
 
 interface LegalPageProps {
   kind: 'privacy' | 'terms';

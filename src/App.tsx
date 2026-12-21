@@ -97,7 +97,7 @@ import { ContactProfileModal } from './components/ContactProfileModal';
 import { MessageComposerModal } from './components/MessageComposerModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
-const COMPANION_MARK_SRC = '/src/assets/images/keepup_companion_mark_1796756545469.jpg';
+const COMPANION_MARK_SRC = '/keepup-logo.jpg';
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -1118,7 +1118,7 @@ function KeePupShell() {
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-slate-200 dark:border-teal-500/25 bg-white dark:bg-[#07151a] shadow-2xl p-3.5 z-50 space-y-3">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 sm:w-80 rounded-2xl border border-slate-200 dark:border-teal-500/25 bg-white dark:bg-[#07151a] shadow-2xl p-4 z-50 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-900 dark:text-white">
                       Notifications &amp; Support

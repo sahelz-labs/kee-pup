@@ -191,12 +191,17 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
     }
   };
 
+  const monthlyUsd = liveConfig?.monthlyPriceUsd ?? 1.5;
+  const annualUsd = liveConfig?.annualPriceUsd ?? 12;
+
   const planDisplayName =
     subscription.plan === 'annual'
-      ? 'Annual Plan ($12.00 / 1 year)'
+      ? `Annual Plan ($${annualUsd.toFixed(2)} / 1 year)`
       : subscription.plan === 'monthly'
-        ? 'Monthly Plan ($1.50 / 1 month)'
-        : '30-Day Free Trial ($0)';
+        ? `Monthly Plan ($${monthlyUsd.toFixed(2)} / 1 month)`
+        : subscription.plan === 'free_trial'
+          ? `${trialDays}-Day Pro Trial ($0)`
+          : 'Free Forever Plan ($0)';
 
   const sortedTransactions = [...transactions].sort((a, b) =>
     b.paidAtIso.localeCompare(a.paidAtIso),
@@ -208,9 +213,9 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
         <h2 className="font-display text-xl font-bold text-slate-900">
           Subscription &amp; Billing
         </h2>
-        <p className="mt-1 text-sm text-slate-600">
-          Start with a full 30-day Free Trial, then continue on Monthly or save 33% with our Most
-          Economical Annual Plan.
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+          Stay on our Free tier forever, start a {trialDays}-day Pro Trial (card verified upfront),
+          or upgrade to Monthly (${monthlyUsd.toFixed(2)}/mo) or Annual (${annualUsd.toFixed(2)}/yr).
         </p>
       </div>
 
@@ -649,7 +654,7 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
 
         {sortedTransactions.length === 0 ? (
           <p className="p-6 text-xs text-slate-500">
-            No paid transactions yet. You are currently on your 30-day Free Trial ($0).
+            No paid transactions yet. You are currently on {planDisplayName}.
           </p>
         ) : (
           <div className="overflow-x-auto">

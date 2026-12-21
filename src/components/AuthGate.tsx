@@ -28,7 +28,7 @@ import {
   getPushDeviceStatus,
 } from '../services/pushService';
 
-const COMPANION_MARK_SRC = '/src/assets/images/keepup_companion_mark_1796756545469.jpg';
+const COMPANION_MARK_SRC = '/keepup-logo.jpg';
 
 function useDynamicTheme() {
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -134,8 +134,8 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
             Sign in to continue
           </h1>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Use your Google account to unlock your private workspace, AI assistant, and 30-day
-            free trial.
+            Use your Google account to unlock your private workspace, AI assistant, and automated
+            occasion reminders.
           </p>
 
           <button

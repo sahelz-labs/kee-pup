@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Modal,
   ScrollView,
   Text,
@@ -9,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Contacts from 'expo-contacts';
+import * as Contacts from 'expo-contacts/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
@@ -48,6 +49,7 @@ import {
   apiPost,
   ensureFreeTrial,
   ensureUserProfile,
+  fetchPublicConfig,
   loadOfflineCache,
   loadWorkspace,
   saveBusinessContact,
@@ -105,6 +107,13 @@ function KeePupNativeApp() {
   const [supportTickets, setSupportTickets] = useState<MobileSupportTicket[]>([]);
   const [unreadSupport, setUnreadSupport] = useState(0);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [publicConfig, setPublicConfig] = useState<{
+    trialDays?: number;
+    monthlyPriceUsd?: number;
+    annualPriceUsd?: number;
+    announcementBanner?: string;
+    announcementEnabled?: boolean;
+  } | null>(null);
 
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
@@ -131,12 +140,14 @@ function KeePupNativeApp() {
 
   useEffect(() => {
     void (async () => {
-      const [onb, prm] = await Promise.all([
+      const [onb, prm, pubCfg] = await Promise.all([
         AsyncStorage.getItem('@keepup_onboarded'),
         AsyncStorage.getItem('@keepup_perms_done'),
+        fetchPublicConfig(),
       ]);
       setOnboarded(onb === 'true');
       setPermsDone(prm === 'true');
+      if (pubCfg) setPublicConfig(pubCfg);
       setBootReady(true);
     })();
 
@@ -414,12 +425,17 @@ function KeePupNativeApp() {
   if (!bootReady || !authReady || (user && loadingWorkspace && !profile)) {
     return (
       <SafeAreaView
-        style={{ flex: 1, backgroundColor: palette.bg, alignItems: 'center', justifyContent: 'center', gap: 12 }}
+        style={{ flex: 1, backgroundColor: palette.bg, alignItems: 'center', justifyContent: 'center', gap: 14 }}
       >
         <StatusBar style={palette.isDark ? 'light' : 'dark'} />
-        <ActivityIndicator size="large" color={palette.teal} />
-        <Text style={{ color: palette.textMuted, fontSize: 13, fontWeight: '600' }}>
-          Loading Kee Pup...
+        <Image
+          source={require('./assets/icon.png')}
+          style={{ width: 88, height: 88, borderRadius: 24 }}
+          resizeMode="cover"
+        />
+        <ActivityIndicator size="small" color={palette.teal} />
+        <Text style={{ color: palette.textMuted, fontSize: 13, fontWeight: '700' }}>
+          Remember. Reach. Stay Close.
         </Text>
       </SafeAreaView>
     );
@@ -590,13 +606,20 @@ function KeePupNativeApp() {
           backgroundColor: palette.navBg,
         }}
       >
-        <View>
-          <Text style={{ color: palette.tealText, fontSize: 10, fontWeight: '800', letterSpacing: 1.2 }}>
-            KEE PUP
-          </Text>
-          <Text style={{ color: palette.text, fontSize: 18, fontWeight: '900' }}>
-            {navItems.find((n) => n.id === activeTab)?.label}
-          </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Image
+            source={require('./assets/icon.png')}
+            style={{ width: 36, height: 36, borderRadius: 10 }}
+            resizeMode="cover"
+          />
+          <View>
+            <Text style={{ color: palette.tealText, fontSize: 10, fontWeight: '800', letterSpacing: 1.2 }}>
+              KEE PUP
+            </Text>
+            <Text style={{ color: palette.text, fontSize: 17, fontWeight: '900' }}>
+              {navItems.find((n) => n.id === activeTab)?.label}
+            </Text>
+          </View>
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -665,6 +688,21 @@ function KeePupNativeApp() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {publicConfig?.announcementEnabled && publicConfig.announcementBanner ? (
+        <View
+          style={{
+            backgroundColor: palette.tealSoft,
+            paddingHorizontal: 14,
+            paddingVertical: 7,
+            alignItems: 'center',
+          }}
+        >
+          <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700', textAlign: 'center' }}>
+            {publicConfig.announcementBanner}
+          </Text>
+        </View>
+      ) : null}
 
       {isOffline && (
         <View
@@ -738,6 +776,7 @@ function KeePupNativeApp() {
             palette={palette}
             profile={profile}
             subscription={subscription}
+            publicConfig={publicConfig}
             supportTickets={supportTickets}
             onSaveProfile={handleSaveProfile}
             onRefreshSupport={refreshSupport}

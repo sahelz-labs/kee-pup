@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -154,20 +155,17 @@ export const AuthScreen: React.FC<Props> = ({ palette, onNotice }) => {
         keyboardShouldPersistTaps="handled"
       >
         <View style={{ alignItems: 'center', gap: 8 }}>
-          <View
+          <Image
+            source={require('../../assets/icon.png')}
             style={{
-              width: 60,
-              height: 60,
-              borderRadius: 18,
-              backgroundColor: palette.tealSoft,
+              width: 82,
+              height: 82,
+              borderRadius: 22,
               borderColor: palette.cardBorder,
               borderWidth: 1,
-              alignItems: 'center',
-              justifyContent: 'center',
             }}
-          >
-            <HeartHandshake size={28} color={palette.teal} />
-          </View>
+            resizeMode="cover"
+          />
           <Text style={{ color: palette.tealText, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 }}>
             SAHELZ LABS · KEE PUP
           </Text>
