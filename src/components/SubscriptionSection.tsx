@@ -106,7 +106,7 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
   const trialDays = liveConfig?.trialDays ?? 7;
   const maxFreeContacts = liveConfig?.freeLimits?.maxContacts ?? 5;
   const maxFreeAiPerDay = liveConfig?.freeLimits?.maxAiCallsPerDay ?? 3;
-  const maxFreeTemplates = liveConfig?.freeLimits?.maxTemplates ?? 10;
+  const maxFreeTemplates = liveConfig?.freeLimits?.maxTemplates ?? 12;
   const monthlyPrice = liveConfig?.monthlyPriceUsd ?? 1.5;
   const annualPrice = liveConfig?.annualPriceUsd ?? 12.0;
 

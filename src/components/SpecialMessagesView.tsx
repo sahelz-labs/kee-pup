@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Copy,
+  Lock,
   Mail,
   MessageSquare,
   Search,
@@ -107,6 +108,9 @@ interface SpecialMessagesViewProps {
   onDeleteTrigger: (triggerId: string) => Promise<void>;
   onSyncTriggersNow: () => Promise<void>;
   onDevicesCountChange?: (count: number) => void;
+  isProUser?: boolean;
+  maxFreeTemplates?: number;
+  onUpgradePrompt?: () => void;
 }
 
 const TONE_OPTIONS: ('All' | MessageTone)[] = [
@@ -148,6 +152,9 @@ export const SpecialMessagesView: React.FC<SpecialMessagesViewProps> = ({
   onDeleteTrigger,
   onSyncTriggersNow,
   onDevicesCountChange,
+  isProUser = false,
+  maxFreeTemplates = 12,
+  onUpgradePrompt,
 }) => {
   const [internalSubTab, setInternalSubTab] = useState<'library' | 'triggers'>('library');
   const subTab = activeSubTab ?? internalSubTab;
@@ -233,6 +240,29 @@ export const SpecialMessagesView: React.FC<SpecialMessagesViewProps> = ({
   ];
 
   const q = search.trim().toLowerCase();
+
+  // Compute the set of unlocked template IDs (up to maxFreeTemplates round-robin across all 12 categories)
+  const unlockedIds = React.useMemo(() => {
+    if (isProUser) return new Set(SPECIAL_MESSAGES_LIBRARY.map((m) => m.id));
+    const cap = Math.max(1, maxFreeTemplates);
+    const chosen = new Set<string>();
+    const byCat = MESSAGE_LIBRARY_CATEGORIES.map((c) =>
+      SPECIAL_MESSAGES_LIBRARY.filter((m) => m.category === c.category),
+    );
+    let round = 0;
+    while (chosen.size < cap) {
+      let addedInRound = false;
+      for (const bucket of byCat) {
+        if (round < bucket.length && chosen.size < cap) {
+          chosen.add(bucket[round].id);
+          addedInRound = true;
+        }
+      }
+      if (!addedInRound) break;
+      round += 1;
+    }
+    return chosen;
+  }, [isProUser, maxFreeTemplates]);
 
   const filteredMessages = SPECIAL_MESSAGES_LIBRARY.filter((m) => {
     if (selectedCategory === 'Favourites') {
@@ -665,6 +695,26 @@ export const SpecialMessagesView: React.FC<SpecialMessagesViewProps> = ({
             </div>
           </div>
 
+          {!isProUser && (
+            <div className="bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-500/30 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-teal-900 dark:text-teal-200">
+                <Lock className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span>
+                  <strong>Free Tier:</strong> {unlockedIds.size} of {SPECIAL_MESSAGES_LIBRARY.length} templates unlocked (1 per category). Upgrade to unlock all 120!
+                </span>
+              </div>
+              {onUpgradePrompt && (
+                <button
+                  type="button"
+                  onClick={onUpgradePrompt}
+                  className="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-semibold hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+                >
+                  Unlock All 120
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Message Cards Grid */}
           {filteredMessages.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-600">
@@ -677,10 +727,13 @@ export const SpecialMessagesView: React.FC<SpecialMessagesViewProps> = ({
               {filteredMessages.map((msg) => {
                 const isFav = favoriteMessageIds.includes(msg.id);
                 const isCopied = copiedId === msg.id;
+                const isLocked = !unlockedIds.has(msg.id);
                 return (
                   <article
                     key={msg.id}
-                    className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4"
+                    className={`bg-white border rounded-xl p-5 flex flex-col justify-between gap-4 ${
+                      isLocked ? 'border-slate-200/70 opacity-90' : 'border-slate-200'
+                    }`}
                   >
                     <div>
                       <div className="flex items-start justify-between gap-3">
@@ -689,27 +742,48 @@ export const SpecialMessagesView: React.FC<SpecialMessagesViewProps> = ({
                             {msg.category} · {msg.tone} ·{' '}
                             <span className="capitalize">{msg.audience}</span>
                           </p>
-                          <h3 className="font-display text-base font-semibold text-slate-900 mt-1">
-                            {msg.title}
+                          <h3 className="font-display text-base font-semibold text-slate-900 mt-1 flex items-center gap-1.5">
+                            {isLocked && <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
+                            <span>{msg.title}</span>
                           </h3>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void onToggleFavorite(msg.id)}
-                          title={isFav ? 'Remove from favourites' : 'Save to favourites'}
-                          className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-                            isFav
-                              ? 'bg-amber-50 border-amber-300 text-amber-700'
-                              : 'bg-white border-slate-200 text-slate-400 hover:text-slate-700'
-                          }`}
-                        >
-                          <Bookmark className="w-4 h-4" />
-                        </button>
+                        {!isLocked && (
+                          <button
+                            type="button"
+                            onClick={() => void onToggleFavorite(msg.id)}
+                            title={isFav ? 'Remove from favourites' : 'Save to favourites'}
+                            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                              isFav
+                                ? 'bg-amber-50 border-amber-300 text-amber-700'
+                                : 'bg-white border-slate-200 text-slate-400 hover:text-slate-700'
+                            }`}
+                          >
+                            <Bookmark className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
 
-                      <p className="mt-3 text-sm text-slate-700 leading-relaxed">{msg.content}</p>
+                      {isLocked ? (
+                        <p className="mt-3 text-xs text-slate-500 italic">
+                          Pro Template Locked — upgrade to Pro or start your Free Trial to read, customize, and auto-send this message.
+                        </p>
+                      ) : (
+                        <p className="mt-3 text-sm text-slate-700 leading-relaxed">{msg.content}</p>
+                      )}
                     </div>
 
+                    {isLocked ? (
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={onUpgradePrompt}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 cursor-pointer"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Upgrade to Unlock</span>
+                        </button>
+                      </div>
+                    ) : (
                     <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                       <button
                         type="button"
@@ -751,6 +825,7 @@ export const SpecialMessagesView: React.FC<SpecialMessagesViewProps> = ({
                         </button>
                       </div>
                     </div>
+                    )}
                   </article>
                 );
               })}

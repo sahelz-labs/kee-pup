@@ -1365,6 +1365,17 @@ function KeePupShell() {
               onDevicesCountChange={(count) =>
                 setCapabilities((prev) => ({ ...prev, subscribedDevicesCount: count }))
               }
+              isProUser={Boolean(
+                subscription &&
+                  subscription.plan !== 'free' &&
+                  subscription.status !== 'expired' &&
+                  new Date(subscription.expiresAtIso).getTime() > Date.now(),
+              )}
+              maxFreeTemplates={billingConfig?.freeLimits?.maxTemplates ?? 12}
+              onUpgradePrompt={() => {
+                setActiveSection('settings');
+                setFocusSubscription(true);
+              }}
             />
           )}
 

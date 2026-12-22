@@ -12,16 +12,48 @@ export const OFFLINE_TEMPLATES = [
     text: 'Happy Birthday, [Name]! Wishing you endless joy, vibrant health, and unforgettable memories in this new chapter.',
   },
   {
-    label: 'Client Thank-You',
-    text: 'Hi [Name], thank you for your continued trust and partnership. Wishing you and your team a stellar milestone celebration!',
+    label: 'Romantic Partner',
+    text: 'Every single day with you feels like a gift, [Name]. Wishing you the happiest celebration filled with love.',
+  },
+  {
+    label: 'Love & Affection',
+    text: 'Just wanted to remind you how deeply appreciated you are, [Name]. You mean the world to me.',
+  },
+  {
+    label: 'Wedding Day',
+    text: 'Congratulations on your wedding, [Name]! May your marriage be blessed with lifelong laughter and harmony.',
   },
   {
     label: 'Anniversary',
     text: 'Happy Anniversary, [Name]! Celebrating another wonderful year filled with love, laughter, and shared wins.',
   },
   {
+    label: 'Encouragement',
+    text: 'Thinking of you today, [Name]. Wishing you strength, peace, and brighter days ahead — I am always in your corner.',
+  },
+  {
+    label: 'Congratulations',
+    text: 'Huge congratulations, [Name]! Your hard work and dedication truly paid off — so proud of this milestone!',
+  },
+  {
+    label: 'Promotion',
+    text: 'Congrats on the well-deserved promotion, [Name]! Excited to see everything you accomplish in this next chapter.',
+  },
+  {
+    label: 'New Baby',
+    text: 'Warmest welcome to your precious little one, [Name]! Wishing your growing family health and happiness.',
+  },
+  {
+    label: 'Housewarming',
+    text: 'Happy new home, [Name]! May your new space be filled with warmth, laughter, and wonderful memories.',
+  },
+  {
+    label: 'Client Thank-You',
+    text: 'Hi [Name], thank you for your continued trust and partnership. Wishing you and your team a stellar milestone!',
+  },
+  {
     label: 'Quick Check-In',
-    text: 'Hey [Name]! Was just thinking about you and wanted to send a quick warm hello. Hope your week is going great!',
+    text: 'Hey [Name]! Was just thinking about you and wanted to send a quick hello. Hope your week is going great!',
   },
 ];
 

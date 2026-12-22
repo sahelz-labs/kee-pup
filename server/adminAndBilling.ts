@@ -74,7 +74,7 @@ export interface BillingConfig {
 export const DEFAULT_FREE_LIMITS: FreeTierLimits = {
   maxContacts: 5,
   maxAiCallsPerDay: 3,
-  maxTemplates: 10,
+  maxTemplates: 12,
   allowWhatsAppHandoff: false,
   allowCsvExport: false,
   allowAutoTriggers: false,
@@ -1749,7 +1749,7 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           ),
           maxTemplates: Math.max(
             1,
-            Math.min(120, Math.round(Number(body.freeLimits?.maxTemplates ?? current.freeLimits?.maxTemplates ?? 10))),
+            Math.min(120, Math.round(Number(body.freeLimits?.maxTemplates ?? current.freeLimits?.maxTemplates ?? 12))),
           ),
           allowWhatsAppHandoff: Boolean(
             body.freeLimits?.allowWhatsAppHandoff ?? current.freeLimits?.allowWhatsAppHandoff ?? false,

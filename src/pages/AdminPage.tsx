@@ -1572,7 +1572,7 @@ const AdminPage: React.FC = () => {
                         freeLimits: {
                           maxContacts: Number(e.target.value),
                           maxAiCallsPerDay: configDraft.freeLimits?.maxAiCallsPerDay ?? 3,
-                          maxTemplates: configDraft.freeLimits?.maxTemplates ?? 10,
+                          maxTemplates: configDraft.freeLimits?.maxTemplates ?? 12,
                           allowWhatsAppHandoff: configDraft.freeLimits?.allowWhatsAppHandoff ?? false,
                           allowCsvExport: configDraft.freeLimits?.allowCsvExport ?? false,
                           allowAutoTriggers: configDraft.freeLimits?.allowAutoTriggers ?? false,
@@ -1597,7 +1597,7 @@ const AdminPage: React.FC = () => {
                         freeLimits: {
                           maxContacts: configDraft.freeLimits?.maxContacts ?? 5,
                           maxAiCallsPerDay: Number(e.target.value),
-                          maxTemplates: configDraft.freeLimits?.maxTemplates ?? 10,
+                          maxTemplates: configDraft.freeLimits?.maxTemplates ?? 12,
                           allowWhatsAppHandoff: configDraft.freeLimits?.allowWhatsAppHandoff ?? false,
                           allowCsvExport: configDraft.freeLimits?.allowCsvExport ?? false,
                           allowAutoTriggers: configDraft.freeLimits?.allowAutoTriggers ?? false,
@@ -1615,7 +1615,7 @@ const AdminPage: React.FC = () => {
                     type="number"
                     min={1}
                     max={120}
-                    value={configDraft.freeLimits?.maxTemplates ?? 10}
+                    value={configDraft.freeLimits?.maxTemplates ?? 12}
                     onChange={(e) =>
                       setConfigDraft({
                         ...configDraft,
@@ -1658,7 +1658,7 @@ const AdminPage: React.FC = () => {
                           freeLimits: {
                             maxContacts: configDraft.freeLimits?.maxContacts ?? 5,
                             maxAiCallsPerDay: configDraft.freeLimits?.maxAiCallsPerDay ?? 3,
-                            maxTemplates: configDraft.freeLimits?.maxTemplates ?? 10,
+                            maxTemplates: configDraft.freeLimits?.maxTemplates ?? 12,
                             allowWhatsAppHandoff: configDraft.freeLimits?.allowWhatsAppHandoff ?? false,
                             allowCsvExport: configDraft.freeLimits?.allowCsvExport ?? false,
                             allowAutoTriggers: configDraft.freeLimits?.allowAutoTriggers ?? false,
