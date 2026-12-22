@@ -27,6 +27,9 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+let notifyMobileExpoPush:
+  | ((uid: string, msg: { title: string; body: string; data?: Record<string, unknown> }) => Promise<number>)
+  | null = null;
 
 if (IS_PRODUCTION && !process.env.SUBSCRIPTION_SIGNING_SECRET) {
   console.warn(
@@ -673,6 +676,14 @@ async function processDueOccasionRemindersLoop() {
         });
         if (res.sent > 0) notified = true;
       }
+      if (notifyMobileExpoPush) {
+        const expoSent = await notifyMobileExpoPush(rec.ownerId, {
+          title: `Kee Pup Reminder: ${rec.title}`,
+          body: `${when} (${rec.monthDay}) — Tap to send a warm wish to ${rec.contactName}.`,
+          data: { screen: 'occasions', occasionId: rec.id, categoryId: 'occasion_vip' },
+        });
+        if (expoSent > 0) notified = true;
+      }
 
       if (adminApp && process.env.RESEND_API_KEY) {
         try {
@@ -1300,12 +1311,14 @@ async function startServer() {
       const userRef = adminDb.collection('users').doc(uid);
       const subRef = adminDb.collection('subscriptions').doc(uid);
 
-      const [userSnap, subSnap, pSnap, bSnap, oSnap] = await Promise.all([
+      const [userSnap, subSnap, pSnap, bSnap, oSnap, mSnap, tSnap] = await Promise.all([
         userRef.get(),
         subRef.get(),
         adminDb.collection('personal_contacts').where('ownerId', '==', uid).get(),
         adminDb.collection('business_contacts').where('ownerId', '==', uid).get(),
-        adminDb.collection('special_occasions').where('ownerId', '==', uid).get(),
+        adminDb.collection('occasions').where('ownerId', '==', uid).get(),
+        adminDb.collection('messages').where('ownerId', '==', uid).get(),
+        adminDb.collection('scheduled_triggers').where('ownerId', '==', uid).get(),
       ]);
 
       let profileData = userSnap.exists ? userSnap.data() : null;
@@ -1367,6 +1380,8 @@ async function startServer() {
         personalContacts: pSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
         businessContacts: bSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
         occasions: oSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        messages: mSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        scheduledTriggers: tSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to sync workspace.' });
@@ -1474,7 +1489,7 @@ async function startServer() {
 
       const occId = `occ_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await adminDb
-        .collection('special_occasions')
+        .collection('occasions')
         .doc(occId)
         .set({
           ownerId: uid,
@@ -1515,12 +1530,115 @@ async function startServer() {
       if (snap.exists && snap.data()?.ownerId === uid) {
         await docRef.delete();
         await deleteQueryInBatches(
-          adminDb.collection('special_occasions').where('ownerId', '==', uid).where('contactId', '==', id),
+          adminDb.collection('occasions').where('ownerId', '==', uid).where('contactId', '==', id),
         );
       }
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to delete contact.' });
+    }
+  });
+
+  app.patch('/api/mobile/contacts/:category/:id', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Database service unavailable.' });
+      return;
+    }
+    try {
+      const uid = req.authUser!.uid;
+      const isBiz = req.params.category === 'business';
+      const colName = isBiz ? 'business_contacts' : 'personal_contacts';
+      const id = String(req.params.id || '');
+      const docRef = adminDb.collection(colName).doc(id);
+      const snap = await docRef.get();
+      if (!snap.exists || snap.data()?.ownerId !== uid) {
+        res.status(404).json({ error: 'Contact not found.' });
+        return;
+      }
+      const b = req.body as Record<string, unknown>;
+      const updates: Record<string, unknown> = { updatedAt: new Date() };
+      const fields = isBiz
+        ? ['name', 'businessName', 'relationship', 'importantDate', 'importantDateLabel', 'businessNotes', 'phone', 'email', 'channels', 'accountTier']
+        : ['name', 'relationship', 'importantDate', 'importantDateLabel', 'memories', 'phone', 'email', 'socialMedia', 'giftIdeas', 'location'];
+      for (const f of fields) {
+        if (typeof b[f] === 'string') updates[f] = b[f];
+      }
+      await docRef.set(updates, { merge: true });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to update contact.' });
+    }
+  });
+
+  app.post('/api/mobile/triggers', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Database service unavailable.' });
+      return;
+    }
+    try {
+      const uid = req.authUser!.uid;
+      const body = req.body as Record<string, unknown>;
+      const id = typeof body.id === 'string' && body.id ? body.id : `trg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const scheduledAtIso = String(body.scheduledAtIso || new Date(Date.now() + 86_400_000).toISOString());
+      const scheduledUtcMs = Number(body.scheduledUtcMs || new Date(scheduledAtIso).getTime());
+      const docPayload = {
+        ownerId: uid,
+        category: String(body.category || 'personal'),
+        contactId: String(body.contactId || ''),
+        contactName: String(body.contactName || 'Contact'),
+        recipientEmail: String(body.recipientEmail || ''),
+        recipientPhone: String(body.recipientPhone || ''),
+        recipientSocial: String(body.recipientSocial || ''),
+        channel: String(body.channel || 'whatsapp'),
+        subject: String(body.subject || ''),
+        body: String(body.body || ''),
+        libraryMessageId: String(body.libraryMessageId || ''),
+        scheduledAtIso,
+        scheduledUtcMs,
+        timezoneName: String(body.timezoneName || 'UTC'),
+        isActive: body.isActive !== false,
+        repeatAnnually: Boolean(body.repeatAnnually),
+        status: String(body.status || 'scheduled'),
+        deliveryMethod: '',
+        deliveryNote: '',
+        lastAttemptAtIso: '',
+        deliveredAtIso: '',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      await adminDb.collection('scheduled_triggers').doc(id).set(docPayload);
+      triggerStore[id] = {
+        id,
+        ...docPayload,
+        category: docPayload.category as 'personal' | 'business' | 'custom',
+        channel: docPayload.channel as 'email' | 'sms' | 'whatsapp' | 'social',
+        status: docPayload.status as 'scheduled' | 'paused' | 'triggered' | 'delivered' | 'failed' | 'cancelled',
+      };
+      saveTriggerStore();
+      res.json({ ok: true, id, trigger: { id, ...docPayload } });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to save trigger.' });
+    }
+  });
+
+  app.delete('/api/mobile/triggers/:id', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    try {
+      const uid = req.authUser!.uid;
+      const id = String(req.params.id || '');
+      if (adminDb) {
+        const ref = adminDb.collection('scheduled_triggers').doc(id);
+        const snap = await ref.get();
+        if (snap.exists && snap.data()?.ownerId === uid) {
+          await ref.delete();
+        }
+      }
+      if (triggerStore[id]?.ownerId === uid) {
+        delete triggerStore[id];
+        saveTriggerStore();
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to delete trigger.' });
     }
   });
 
@@ -1765,7 +1883,7 @@ async function startServer() {
   // =========================================================================
   // FLUTTERWAVE BILLING, PUBLIC CONFIG, ANALYTICS & SECURED ADMIN PANEL
   // =========================================================================
-  registerAdminAndBillingRoutes({
+  const adminExports = registerAdminAndBillingRoutes({
     app,
     adminApp,
     adminDb,
@@ -1788,6 +1906,7 @@ async function startServer() {
       saveOccasionRemindersStore();
     },
   });
+  notifyMobileExpoPush = adminExports.sendExpoPushToUser;
 
   // =========================================================================
   // AI AGENT, CAMERA VISION SCANNER & MESSAGE ROUTES

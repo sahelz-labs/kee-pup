@@ -1472,6 +1472,25 @@ const AdminPage: React.FC = () => {
                   />
                 </label>
               </div>
+              <div className="pt-2 border-t border-slate-200/60 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500">
+                  Not receiving lifecycle or trial reminder emails? Verify <code className="text-teal-600 dark:text-teal-300">RESEND_API_KEY</code> &amp; verified domain <code className="text-teal-600 dark:text-teal-300">RESEND_FROM_EMAIL</code> on Railway.
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await adminApi.testEmail();
+                      showToast('ok', `Test email sent from ${res.from}! Check your inbox.`);
+                    } catch (err) {
+                      showToast('err', err instanceof Error ? err.message : 'Test email failed.');
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-600 text-white hover:bg-teal-500 cursor-pointer shrink-0"
+                >
+                  Send Test Email Now
+                </button>
+              </div>
             </div>
 
             <div className="glass-card rounded-2xl p-5 space-y-4">

@@ -1,8 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Share, Text, TouchableOpacity, View } from 'react-native';
-import { Bell, Calendar, Check, Play, Share2, Sparkles, Users } from 'lucide-react-native';
+import {
+  Bell,
+  BookOpen,
+  Calendar,
+  CalendarPlus,
+  Camera,
+  Check,
+  Mic,
+  Play,
+  Share2,
+  Sparkles,
+  Users,
+} from 'lucide-react-native';
 import { apiPost } from '../services/api';
-import { playBase64Audio } from '../services/native';
+import { exportCalendarEvent, playBase64Audio, triggerHapticPulse } from '../services/native';
 import type { ThemePalette } from '../theme';
 import type {
   BusinessContact,
@@ -40,6 +52,9 @@ interface Props {
   onOpenComposer: (occ: SpecialOccasion) => void;
   onOpenAgent: () => void;
   onOpenOccasions: () => void;
+  onOpenMessages: () => void;
+  onOpenContacts: () => void;
+  onOpenSpeakNote: () => void;
   onOpenPlans: () => void;
   onNotice: (msg: string, tone?: 'ok' | 'err') => void;
 }
@@ -55,6 +70,9 @@ export const DashboardTab: React.FC<Props> = ({
   onOpenComposer,
   onOpenAgent,
   onOpenOccasions,
+  onOpenMessages,
+  onOpenContacts,
+  onOpenSpeakNote,
   onOpenPlans,
   onNotice,
 }) => {
@@ -73,9 +91,16 @@ export const DashboardTab: React.FC<Props> = ({
     .sort((a, b) => a.daysUntil - b.daysUntil);
 
   const due2d = sortedOccasions.filter((o) => o.daysUntil <= 2);
+  const dueToday = sortedOccasions.filter((o) => o.daysUntil === 0);
   const next14d = sortedOccasions.filter((o) => o.daysUntil <= 14);
   const totalContacts = personalContacts.length + businessContacts.length;
   const spotlight = sortedOccasions[0];
+
+  useEffect(() => {
+    if (dueToday.length > 0) {
+      triggerHapticPulse('celebrate');
+    }
+  }, [dueToday.length]);
 
   const handlePlayBriefing = async () => {
     setPlayingVoice(true);
@@ -90,7 +115,6 @@ export const DashboardTab: React.FC<Props> = ({
         audioBase64?: string | null;
         mimeType?: string | null;
         script?: string;
-        ttsWarning?: string;
       }>('/api/ai/voice-briefing', {
         userName: profile.displayName || 'Friend',
         partOfDay,
@@ -99,11 +123,12 @@ export const DashboardTab: React.FC<Props> = ({
       });
       if (res.audioBase64) {
         await playBase64Audio(res.audioBase64, res.mimeType || 'audio/mpeg');
+        triggerHapticPulse('tap');
       } else if (res.script) {
         onNotice(res.script, 'ok');
       }
     } catch (err) {
-      onNotice(err instanceof Error ? err.message : 'Voice briefing unavailable offline.', 'err');
+      onNotice(err instanceof Error ? err.message : 'Voice briefing requires internet.', 'err');
     } finally {
       setPlayingVoice(false);
     }
@@ -160,7 +185,7 @@ export const DashboardTab: React.FC<Props> = ({
   return (
     <ScrollView
       style={{ flex: 1 }}
-      contentContainerStyle={{ padding: 16, paddingBottom: 28, gap: 14 }}
+      contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 14 }}
     >
       {/* Hero Aurora Card */}
       <View
@@ -180,9 +205,11 @@ export const DashboardTab: React.FC<Props> = ({
           {greeting}, {profile.displayName || 'Friend'}
         </Text>
         <Text style={{ color: '#ccfbf1', fontSize: 13, lineHeight: 19 }}>
-          {due2d.length > 0
-            ? `You have ${due2d.length} priority occasion${due2d.length > 1 ? 's' : ''} due in the next 2 days.`
-            : `${next14d.length} occasion${next14d.length === 1 ? '' : 's'} coming up in the next 14 days across ${totalContacts} contacts.`}
+          {dueToday.length > 0
+            ? `Celebrate! ${dueToday[0].title} is TODAY! Tap Draft below to send a wish right now.`
+            : due2d.length > 0
+              ? `You have ${due2d.length} priority occasion${due2d.length > 1 ? 's' : ''} due in the next 2 days.`
+              : `${next14d.length} occasion${next14d.length === 1 ? '' : 's'} coming up in the next 14 days across ${totalContacts} contacts.`}
         </Text>
 
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
@@ -229,6 +256,40 @@ export const DashboardTab: React.FC<Props> = ({
         </View>
       </View>
 
+      {/* Mobile-Only Quick Action Shortcut Dock */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+        {[
+          { label: 'Scan List', icon: Camera, onPress: onOpenContacts },
+          { label: 'Speak Note', icon: Mic, onPress: onOpenSpeakNote },
+          { label: '120 Wishes', icon: BookOpen, onPress: onOpenMessages },
+          { label: 'AI Agent', icon: Sparkles, onPress: onOpenAgent },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <TouchableOpacity
+              key={item.label}
+              onPress={item.onPress}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 7,
+                backgroundColor: palette.card,
+                borderColor: palette.cardBorder,
+                borderWidth: 1,
+                borderRadius: 14,
+                paddingHorizontal: 13,
+                paddingVertical: 10,
+              }}
+            >
+              <Icon size={15} color={palette.teal} />
+              <Text style={{ color: palette.text, fontSize: 12, fontWeight: '800' }}>
+                {item.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
       {/* Mobile-Exclusive Spotlight Countdown Card */}
       {spotlight && (
         <View
@@ -237,57 +298,98 @@ export const DashboardTab: React.FC<Props> = ({
             borderColor: palette.teal,
             borderWidth: 1.5,
             borderRadius: 20,
-            padding: 16,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 14,
+            padding: 15,
+            gap: 10,
           }}
         >
-          <View
-            style={{
-              width: 56,
-              height: 56,
-              borderRadius: 16,
-              backgroundColor: palette.tealSoft,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Text style={{ color: palette.tealText, fontSize: 18, fontWeight: '900' }}>
-              {spotlight.daysUntil === 0 ? 'NOW' : `${spotlight.daysUntil}d`}
-            </Text>
-            <Text style={{ color: palette.textMuted, fontSize: 9, fontWeight: '700' }}>
-              {spotlight.monthDay}
-            </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View
+              style={{
+                width: 54,
+                height: 54,
+                borderRadius: 15,
+                backgroundColor: spotlight.daysUntil === 0 ? palette.teal : palette.tealSoft,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text
+                style={{
+                  color: spotlight.daysUntil === 0 ? '#fff' : palette.tealText,
+                  fontSize: 16,
+                  fontWeight: '900',
+                }}
+              >
+                {spotlight.daysUntil === 0 ? 'TODAY' : `${spotlight.daysUntil}d`}
+              </Text>
+              <Text
+                style={{
+                  color: spotlight.daysUntil === 0 ? '#ccfbf1' : palette.textMuted,
+                  fontSize: 9,
+                  fontWeight: '700',
+                }}
+              >
+                {spotlight.monthDay}
+              </Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: palette.tealText, fontSize: 10, fontWeight: '800', letterSpacing: 1 }}>
+                NEXT SPOTLIGHT
+              </Text>
+              <Text style={{ color: palette.text, fontSize: 15, fontWeight: '800' }} numberOfLines={1}>
+                {spotlight.title}
+              </Text>
+              <Text style={{ color: palette.textMuted, fontSize: 12 }} numberOfLines={1}>
+                {spotlight.contactName}
+              </Text>
+            </View>
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: palette.tealText, fontSize: 10, fontWeight: '800', letterSpacing: 1 }}>
-              NEXT SPOTLIGHT
-            </Text>
-            <Text style={{ color: palette.text, fontSize: 15, fontWeight: '800' }} numberOfLines={1}>
-              {spotlight.title}
-            </Text>
-            <Text style={{ color: palette.textMuted, fontSize: 12 }} numberOfLines={1}>
-              {spotlight.contactName}
-            </Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity
+              onPress={() => onOpenComposer(spotlight)}
+              style={{
+                flex: 1,
+                backgroundColor: palette.teal,
+                borderRadius: 11,
+                paddingVertical: 9,
+                alignItems: 'center',
+              }}
+            >
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>Send Wish</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() =>
+                void exportCalendarEvent({
+                  title: spotlight.title,
+                  monthDay: spotlight.monthDay,
+                  description: `Kee Pup Reminder for ${spotlight.contactName}`,
+                })
+              }
+              style={{
+                backgroundColor: palette.inputBg,
+                borderRadius: 11,
+                paddingHorizontal: 12,
+                justifyContent: 'center',
+              }}
+            >
+              <CalendarPlus size={16} color={palette.teal} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() =>
+                void Share.share({
+                  message: `Warm wishes for ${spotlight.title}, ${spotlight.contactName}!`,
+                })
+              }
+              style={{
+                backgroundColor: palette.inputBg,
+                borderRadius: 11,
+                paddingHorizontal: 12,
+                justifyContent: 'center',
+              }}
+            >
+              <Share2 size={16} color={palette.teal} />
+            </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            onPress={() =>
-              void Share.share({
-                message: `Warm wishes for ${spotlight.title}, ${spotlight.contactName}!`,
-              })
-            }
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 12,
-              backgroundColor: palette.tealSoft,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Share2 size={16} color={palette.teal} />
-          </TouchableOpacity>
         </View>
       )}
 

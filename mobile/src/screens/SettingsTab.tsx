@@ -9,11 +9,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
-import { Crown, LifeBuoy, LogOut, RotateCcw, Send } from 'lucide-react-native';
+import { Bell, Crown, LifeBuoy, LogOut, RotateCcw, Send } from 'lucide-react-native';
 import { API_BASE_URL } from '../config';
-import { apiPost } from '../services/api';
-import { auth } from '../firebase';
+import { apiPost, startMobileFlutterwaveCheckout } from '../services/api';
+import { triggerHapticPulse } from '../services/native';
 import type { ThemePalette } from '../theme';
 import type { CategoryMode, UserProfile, UserSubscription, VoiceName } from '../types';
 
@@ -36,8 +35,11 @@ interface Props {
     monthlyPriceUsd?: number;
     annualPriceUsd?: number;
   } | null;
+  expoPushToken: string | null;
   supportTickets: MobileSupportTicket[];
   onSaveProfile: (updates: Partial<UserProfile>) => Promise<void>;
+  onRefreshWorkspace: () => Promise<void>;
+  onRegisterPush: () => Promise<void>;
   onRefreshSupport: () => Promise<void>;
   onMarkTicketRead: (id: string) => Promise<void>;
   onReplayOnboarding: () => void;
@@ -52,8 +54,11 @@ export const SettingsTab: React.FC<Props> = ({
   profile,
   subscription,
   publicConfig,
+  expoPushToken,
   supportTickets,
   onSaveProfile,
+  onRefreshWorkspace,
+  onRegisterPush,
   onRefreshSupport,
   onMarkTicketRead,
   onReplayOnboarding,
@@ -72,6 +77,10 @@ export const SettingsTab: React.FC<Props> = ({
   const [supSubject, setSupSubject] = useState('');
   const [supMessage, setSupMessage] = useState('');
   const [supSending, setSupSending] = useState(false);
+
+  const trialDays = publicConfig?.trialDays ?? 7;
+  const monthlyPrice = publicConfig?.monthlyPriceUsd ?? 1.5;
+  const annualPrice = publicConfig?.annualPriceUsd ?? 12;
 
   const handleSavePrefs = async () => {
     setSavingPrefs(true);
@@ -97,6 +106,8 @@ export const SettingsTab: React.FC<Props> = ({
         code: promoCode.trim(),
       });
       setPromoCode('');
+      await onRefreshWorkspace();
+      triggerHapticPulse('celebrate');
       onNotice(`Promo applied! Added ${res.bonusDays} Pro days.`, 'ok');
     } catch (err) {
       onNotice(err instanceof Error ? err.message : 'Invalid promo code.', 'err');
@@ -105,23 +116,23 @@ export const SettingsTab: React.FC<Props> = ({
     }
   };
 
-  const handleUpgrade = async (plan: 'monthly' | 'annual') => {
+  const handleFlutterwaveUpgrade = async (plan: 'monthly' | 'annual', mode: 'paid' | 'trial') => {
     setUpgrading(true);
     try {
-      const res = await apiPost<{ link?: string }>('/api/payments/flutterwave/initiate', {
+      const res = await startMobileFlutterwaveCheckout({
         plan,
-        mode: 'paid',
+        mode,
         autoRenew: true,
-        email: profile.email || auth.currentUser?.email || '',
-        name: profile.displayName || 'Kee Pup User',
       });
-      if (res.link) {
-        await WebBrowser.openBrowserAsync(res.link);
+      if (res.upgraded) {
+        await onRefreshWorkspace();
+        triggerHapticPulse('celebrate');
+        onNotice(res.message, 'ok');
       } else {
-        onNotice('Unable to start checkout right now.', 'err');
+        onNotice(res.message, 'err');
       }
     } catch (err) {
-      onNotice(err instanceof Error ? err.message : 'Checkout unavailable.', 'err');
+      onNotice(err instanceof Error ? err.message : 'Checkout unavailable right now.', 'err');
     } finally {
       setUpgrading(false);
     }
@@ -139,6 +150,7 @@ export const SettingsTab: React.FC<Props> = ({
       setSupSubject('');
       setSupMessage('');
       await onRefreshSupport();
+      triggerHapticPulse('tap');
       onNotice('Message sent to Sahelz Labs Support!', 'ok');
     } catch (err) {
       onNotice(err instanceof Error ? err.message : 'Could not send support message.', 'err');
@@ -251,7 +263,47 @@ export const SettingsTab: React.FC<Props> = ({
         </TouchableOpacity>
       </View>
 
-      {/* Subscription & Promo */}
+      {/* Native Push Notifications */}
+      <View
+        style={{
+          backgroundColor: palette.card,
+          borderColor: palette.cardBorder,
+          borderWidth: 1,
+          borderRadius: 18,
+          padding: 16,
+          gap: 10,
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+            <Bell size={17} color={palette.teal} />
+            <Text style={{ color: palette.text, fontSize: 14, fontWeight: '800' }}>
+              Android Push Alerts
+            </Text>
+          </View>
+          <Text style={{ color: expoPushToken ? palette.tealText : palette.textMuted, fontSize: 11, fontWeight: '800' }}>
+            {expoPushToken ? 'ACTIVE' : 'LOCAL ONLY'}
+          </Text>
+        </View>
+        <Text style={{ color: palette.textMuted, fontSize: 12, lineHeight: 18 }}>
+          Receive automatic notifications for upcoming occasions, Support replies, and auto-triggers even when Kee Pup is closed.
+        </Text>
+        <TouchableOpacity
+          onPress={() => void onRegisterPush()}
+          style={{
+            backgroundColor: palette.tealSoft,
+            borderRadius: 11,
+            paddingVertical: 10,
+            alignItems: 'center',
+          }}
+        >
+          <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800' }}>
+            {expoPushToken ? 'Refresh Device Push Token' : 'Enable Cloud Push Notifications'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Subscription & Verified Web-to-App Flutterwave Checkout */}
       <View
         style={{
           backgroundColor: palette.card,
@@ -268,11 +320,31 @@ export const SettingsTab: React.FC<Props> = ({
             Subscription ({subscription?.plan?.toUpperCase() || 'FREE'})
           </Text>
         </View>
+        <Text style={{ color: palette.textMuted, fontSize: 12, lineHeight: 18 }}>
+          Tapping upgrade opens secure Flutterwave checkout and returns straight back to Kee Pup to unlock all 120 templates, unlimited contacts &amp; AI tools.
+        </Text>
+
+        <TouchableOpacity
+          disabled={upgrading}
+          onPress={() => void handleFlutterwaveUpgrade('monthly', 'trial')}
+          style={{
+            backgroundColor: palette.tealSoft,
+            borderColor: palette.teal,
+            borderWidth: 1,
+            borderRadius: 12,
+            paddingVertical: 11,
+            alignItems: 'center',
+          }}
+        >
+          <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800' }}>
+            {upgrading ? 'Opening Checkout...' : `Start ${trialDays}-Day Pro Trial ($0.50 card check)`}
+          </Text>
+        </TouchableOpacity>
 
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <TouchableOpacity
             disabled={upgrading}
-            onPress={() => void handleUpgrade('monthly')}
+            onPress={() => void handleFlutterwaveUpgrade('monthly', 'paid')}
             style={{
               flex: 1,
               backgroundColor: palette.teal,
@@ -282,14 +354,12 @@ export const SettingsTab: React.FC<Props> = ({
             }}
           >
             <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>
-              {upgrading
-                ? 'Opening...'
-                : `Pro Monthly ($${(publicConfig?.monthlyPriceUsd ?? 1.5).toFixed(2)})`}
+              {`Pro Monthly ($${monthlyPrice.toFixed(2)})`}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             disabled={upgrading}
-            onPress={() => void handleUpgrade('annual')}
+            onPress={() => void handleFlutterwaveUpgrade('annual', 'paid')}
             style={{
               flex: 1,
               backgroundColor: palette.tealSoft,
@@ -299,7 +369,7 @@ export const SettingsTab: React.FC<Props> = ({
             }}
           >
             <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '800' }}>
-              {`Pro Annual ($${(publicConfig?.annualPriceUsd ?? 12).toFixed(0)})`}
+              {`Pro Annual ($${annualPrice.toFixed(0)})`}
             </Text>
           </TouchableOpacity>
         </View>

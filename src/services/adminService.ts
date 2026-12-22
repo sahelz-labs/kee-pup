@@ -296,6 +296,11 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify({ reply }),
     }),
+  testEmail: (to?: string) =>
+    adminFetch<{ ok: boolean; from: string; error?: string }>('/api/admin/test-email', {
+      method: 'POST',
+      body: JSON.stringify({ to }),
+    }),
 };
 
 export interface SupportTicket {

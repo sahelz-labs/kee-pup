@@ -228,7 +228,12 @@ export interface AdminSetupDeps {
   deleteQueryInBatches: (q: Query) => Promise<void>;
 }
 
-export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
+export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): {
+  sendExpoPushToUser: (
+    uid: string,
+    msg: { title: string; body: string; data?: Record<string, unknown> },
+  ) => Promise<number>;
+} {
   const {
     app,
     adminApp,
@@ -438,16 +443,62 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
     };
   }
 
-  async function sendActivityEmail(params: {
+  async function sendExpoPushToUser(
+    uid: string,
+    msg: { title: string; body: string; data?: Record<string, unknown> },
+  ): Promise<number> {
+    if (!adminDb || !uid) return 0;
+    try {
+      const snap = await adminDb.collection('mobile_push_tokens').doc(uid).get();
+      if (!snap.exists) return 0;
+      const tokens = Array.isArray((snap.data() as { tokens?: unknown[] }).tokens)
+        ? ((snap.data() as { tokens: string[] }).tokens).filter((t) =>
+            typeof t === 'string' && (t.startsWith('ExponentPushToken[') || t.startsWith('ExpoPushToken[')),
+          )
+        : [];
+      if (tokens.length === 0) return 0;
+      const messages = tokens.map((to) => ({
+        to,
+        sound: 'default',
+        title: msg.title,
+        body: msg.body,
+        data: msg.data || {},
+        priority: 'high',
+        channelId: 'keepup-reminders',
+      }));
+      const resp = await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(messages),
+      });
+      if (!resp.ok) {
+        console.warn('[kee-pup] Expo Push failed:', resp.status, await resp.text().catch(() => ''));
+        return 0;
+      }
+      return tokens.length;
+    } catch (err) {
+      console.warn('[kee-pup] Expo Push error:', err);
+      return 0;
+    }
+  }
+
+  async function sendActivityEmailDetailed(params: {
     to: string;
     subject: string;
     heading: string;
     body: string;
-  }): Promise<boolean> {
+  }): Promise<{ ok: boolean; from: string; error?: string }> {
     const apiKey = (process.env.RESEND_API_KEY || '').trim();
-    if (!apiKey || !params.to) return false;
+    const from = (process.env.RESEND_FROM_EMAIL || '').trim() || 'Kee Pup <onboarding@resend.dev>';
+    if (!apiKey) {
+      console.warn('[kee-pup] Resend skipped: RESEND_API_KEY is not configured.');
+      return { ok: false, from, error: 'RESEND_API_KEY is missing in environment variables.' };
+    }
+    if (!params.to) return { ok: false, from, error: 'Recipient email is empty.' };
     try {
-      const from = (process.env.RESEND_FROM_EMAIL || '').trim() || 'Kee Pup <onboarding@resend.dev>';
       const resp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -462,10 +513,27 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px"><h2 style="color:#0f766e;margin-top:0">${params.heading}</h2><p style="color:#334155;line-height:1.6">${params.body.replace(/\n/g, '<br/>')}</p><hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0"/><p style="color:#64748b;font-size:12px">Kee Pup · Sahelz Labs</p></div>`,
         }),
       });
-      return resp.ok;
-    } catch {
-      return false;
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        console.warn(`[kee-pup] Resend HTTP ${resp.status} to ${params.to}:`, errText);
+        return { ok: false, from, error: errText || `Resend returned HTTP ${resp.status}` };
+      }
+      return { ok: true, from };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Network error sending email.';
+      console.warn('[kee-pup] Resend fetch error:', msg);
+      return { ok: false, from, error: msg };
     }
+  }
+
+  async function sendActivityEmail(params: {
+    to: string;
+    subject: string;
+    heading: string;
+    body: string;
+  }): Promise<boolean> {
+    const res = await sendActivityEmailDetailed(params);
+    return res.ok;
   }
 
   async function processDueTrialChargesLoop() {
@@ -703,11 +771,12 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
           return;
         }
 
-        const { plan, autoRenew = true, originUrl, mode = 'paid' } = req.body as {
+        const { plan, autoRenew = true, originUrl, mode = 'paid', mobileReturn = false } = req.body as {
           plan?: 'monthly' | 'annual';
           autoRenew?: boolean;
           originUrl?: string;
           mode?: 'paid' | 'trial';
+          mobileReturn?: boolean;
         };
         if (plan !== 'monthly' && plan !== 'annual') {
           res.status(400).json({ error: 'Plan must be monthly or annual.' });
@@ -740,7 +809,9 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
             tx_ref: txRef,
             amount: amountUsd,
             currency: 'USD',
-            redirect_url: `${appOrigin}/app?flw_plan=${plan}&flw_mode=${isTrialSetup ? 'trial' : 'paid'}&auto_renew=${autoRenew ? '1' : '0'}`,
+            redirect_url: mobileReturn
+              ? `${appOrigin}/api/subscription/mobile-return?flw_plan=${plan}&flw_mode=${isTrialSetup ? 'trial' : 'paid'}&auto_renew=${autoRenew ? '1' : '0'}`
+              : `${appOrigin}/app?flw_plan=${plan}&flw_mode=${isTrialSetup ? 'trial' : 'paid'}&auto_renew=${autoRenew ? '1' : '0'}`,
             customer: {
               email: req.authUser!.email || 'customer@keepup.app',
               name: req.authUser!.email?.split('@')[0] || 'Kee Pup User',
@@ -786,6 +857,26 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
       }
     },
   );
+
+  app.get('/api/subscription/mobile-return', (req, res) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(req.query)) {
+      if (typeof v === 'string') params.set(k, v);
+    }
+    const deepLink = `keepup://payment-callback?${params.toString()}`;
+    res.type('html').send(`<!doctype html>
+<html>
+<head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Returning to Kee Pup...</title></head>
+<body style="margin:0;background:#040d11;color:#f1f5f9;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center">
+  <div style="max-width:360px;background:#091b22;border:1px solid rgba(20,184,166,0.35);border-radius:20px;padding:28px">
+    <h2 style="margin:0 0 10px;color:#5eead4">Payment Complete</h2>
+    <p style="font-size:14px;color:#cbd5e1;line-height:1.5;margin:0 0 20px">Returning to your Kee Pup Android app to verify &amp; activate Pro...</p>
+    <a href="${deepLink}" style="display:inline-block;padding:13px 22px;background:#14b8a6;color:#fff;font-weight:700;text-decoration:none;border-radius:12px">Open Kee Pup App</a>
+  </div>
+  <script>setTimeout(function(){ window.location.replace(${JSON.stringify(deepLink)}); }, 300);</script>
+</body>
+</html>`);
+  });
 
   app.post(
     '/api/subscription/verify-payment',
@@ -2318,6 +2409,52 @@ export function registerAdminAndBillingRoutes(deps: AdminSetupDeps): void {
       });
     }
 
+    const ticketUid = typeof ticket.uid === 'string' ? ticket.uid : '';
+    if (ticketUid) {
+      await sendExpoPushToUser(ticketUid, {
+        title: `Kee Pup Support Replied`,
+        body: `${String(ticket.subject || 'Your ticket')}: ${reply.slice(0, 140)}`,
+        data: { screen: 'settings', ticketId: id },
+      });
+    }
+
     res.json({ ok: true });
   });
+
+  app.post('/api/mobile/push-token', requireFirebaseUser, async (req: AdminRequest, res) => {
+    if (!adminDb) {
+      res.json({ ok: false });
+      return;
+    }
+    const uid = req.authUser!.uid;
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!token || (!token.startsWith('ExponentPushToken[') && !token.startsWith('ExpoPushToken['))) {
+      res.status(400).json({ error: 'Valid Expo push token is required.' });
+      return;
+    }
+    const ref = adminDb.collection('mobile_push_tokens').doc(uid);
+    const snap = await ref.get();
+    const existing = snap.exists && Array.isArray((snap.data() as { tokens?: unknown[] }).tokens)
+      ? ((snap.data() as { tokens: string[] }).tokens)
+      : [];
+    const nextTokens = Array.from(new Set([...existing, token])).slice(-8);
+    await ref.set({ uid, tokens: nextTokens, updatedAtIso: new Date().toISOString() }, { merge: true });
+    res.json({ ok: true, count: nextTokens.length });
+  });
+
+  app.post('/api/admin/test-email', requireAdmin, async (req: AdminRequest, res) => {
+    const targetEmail =
+      typeof req.body?.to === 'string' && req.body.to.trim()
+        ? req.body.to.trim()
+        : req.adminUser!.email;
+    const result = await sendActivityEmailDetailed({
+      to: targetEmail,
+      subject: 'Kee Pup Resend Email Verification Test',
+      heading: 'Resend Email Test Successful!',
+      body: `This email confirms Kee Pup by Sahelz Labs can deliver automated lifecycle & reminder emails to ${targetEmail}.`,
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  return { sendExpoPushToUser };
 }

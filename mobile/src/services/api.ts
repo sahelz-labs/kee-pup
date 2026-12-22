@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as WebBrowser from 'expo-web-browser';
 import {
   collection,
   deleteDoc,
@@ -8,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { API_BASE_URL } from '../config';
@@ -16,6 +18,7 @@ import type {
   BusinessContact,
   ContactCategory,
   PersonalContact,
+  ScheduledTrigger,
   SpecialOccasion,
   UserProfile,
   UserSubscription,
@@ -53,6 +56,20 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   return data;
 }
 
+export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
+  const headers = await authHeaders();
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
 export async function apiDelete<T>(path: string): Promise<T> {
   const headers = await authHeaders();
   const res = await fetch(`${API_BASE_URL}${path}`, { method: 'DELETE', headers });
@@ -77,6 +94,25 @@ export async function loadOfflineCache<T>(uid: string): Promise<T | null> {
     return raw ? (JSON.parse(raw) as T) : null;
   } catch {
     return null;
+  }
+}
+
+export async function loadLocalAvatars(uid: string): Promise<Record<string, string>> {
+  try {
+    const raw = await AsyncStorage.getItem(`@keepup_avatars_${uid}`);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveLocalAvatar(uid: string, contactKey: string, uri: string): Promise<void> {
+  try {
+    const map = await loadLocalAvatars(uid);
+    map[contactKey] = uri;
+    await AsyncStorage.setItem(`@keepup_avatars_${uid}`, JSON.stringify(map));
+  } catch {
+    // ignore
   }
 }
 
@@ -166,17 +202,19 @@ export async function ensureFreeTrial(uid: string): Promise<UserSubscription> {
 }
 
 export async function loadWorkspace(uid: string) {
-  const [pSnap, bSnap, oSnap, sSnap] = await Promise.all([
+  const [pSnap, bSnap, oSnap, sSnap, tSnap] = await Promise.all([
     getDocs(query(collection(db, 'personal_contacts'), where('ownerId', '==', uid))),
     getDocs(query(collection(db, 'business_contacts'), where('ownerId', '==', uid))),
-    getDocs(query(collection(db, 'special_occasions'), where('ownerId', '==', uid))),
+    getDocs(query(collection(db, 'occasions'), where('ownerId', '==', uid))),
     getDoc(doc(db, 'subscriptions', uid)),
+    getDocs(query(collection(db, 'scheduled_triggers'), where('ownerId', '==', uid))),
   ]);
   return {
     personalContacts: pSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PersonalContact, 'id'>) })),
     businessContacts: bSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessContact, 'id'>) })),
     occasions: oSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SpecialOccasion, 'id'>) })),
     subscription: sSnap.exists() ? (sSnap.data() as UserSubscription) : null,
+    scheduledTriggers: tSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ScheduledTrigger, 'id'>) })),
   };
 }
 
@@ -191,7 +229,12 @@ export async function syncWorkspaceOnline(
   personalContacts: PersonalContact[];
   businessContacts: BusinessContact[];
   occasions: SpecialOccasion[];
+  scheduledTriggers: ScheduledTrigger[];
 }> {
+  const avatars = await loadLocalAvatars(uid);
+  const attachAvatars = <T extends { id: string; avatarUri?: string }>(list: T[]): T[] =>
+    list.map((c) => (avatars[c.id] ? { ...c, avatarUri: avatars[c.id] } : c));
+
   try {
     const [prof, sub, ws] = await Promise.all([
       ensureUserProfile(uid, email, displayName, photoURL),
@@ -201,13 +244,28 @@ export async function syncWorkspaceOnline(
     return {
       profile: prof,
       subscription: ws.subscription || sub,
-      personalContacts: ws.personalContacts,
-      businessContacts: ws.businessContacts,
+      personalContacts: attachAvatars(ws.personalContacts),
+      businessContacts: attachAvatars(ws.businessContacts),
       occasions: ws.occasions,
+      scheduledTriggers: ws.scheduledTriggers,
     };
   } catch {
-    // Fallback to Railway Firebase Admin HTTPS API (immune to RN WebChannel drops and email_verified blocks)
-    return await apiGet('/api/mobile/workspace');
+    const remote = await apiGet<{
+      profile: UserProfile;
+      subscription: UserSubscription;
+      personalContacts: PersonalContact[];
+      businessContacts: BusinessContact[];
+      occasions: SpecialOccasion[];
+      scheduledTriggers?: ScheduledTrigger[];
+    }>('/api/mobile/workspace');
+    return {
+      profile: remote.profile,
+      subscription: remote.subscription,
+      personalContacts: attachAvatars(remote.personalContacts || []),
+      businessContacts: attachAvatars(remote.businessContacts || []),
+      occasions: remote.occasions || [],
+      scheduledTriggers: remote.scheduledTriggers || [],
+    };
   }
 }
 
@@ -216,18 +274,21 @@ export async function savePersonalContact(uid: string, input: Omit<PersonalConta
   const monthDay = /^\d{2}-\d{2}$/.test(input.importantDate || '') ? input.importantDate : '01-01';
   const payload = {
     ownerId: uid,
-    name: input.name,
-    relationship: input.relationship || 'Friend',
+    name: input.name.slice(0, 120),
+    relationship: (input.relationship || 'Friend').slice(0, 80),
     importantDate: monthDay,
-    importantDateLabel: input.importantDateLabel || 'Birthday',
-    importantDateYear: input.importantDateYear || '',
-    memories: input.memories || '',
-    phone: input.phone || '',
-    email: input.email || '',
-    socialMedia: input.socialMedia || '',
-    giftIdeas: input.giftIdeas || '',
-    location: input.location || '',
+    importantDateLabel: (input.importantDateLabel || 'Birthday').slice(0, 60),
+    importantDateYear: (input.importantDateYear || '').slice(0, 10),
+    memories: (input.memories || '').slice(0, 1500),
+    phone: (input.phone || '').slice(0, 40),
+    email: (input.email || '').slice(0, 160),
+    socialMedia: (input.socialMedia || '').slice(0, 200),
+    giftIdeas: (input.giftIdeas || '').slice(0, 600),
+    location: (input.location || '').slice(0, 120),
   };
+  if (input.avatarUri) {
+    await saveLocalAvatar(uid, id, input.avatarUri);
+  }
   try {
     await setDoc(doc(db, 'personal_contacts', id), {
       ...payload,
@@ -235,35 +296,35 @@ export async function savePersonalContact(uid: string, input: Omit<PersonalConta
       updatedAt: serverTimestamp(),
     });
     const occId = `occ_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    await setDoc(doc(db, 'special_occasions', occId), {
+    await setDoc(doc(db, 'occasions', occId), {
       ownerId: uid,
       category: 'personal',
       contactId: id,
-      contactName: input.name,
-      title: `${input.name}'s ${input.importantDateLabel || 'Birthday'}`,
+      contactName: payload.name,
+      title: `${payload.name}'s ${payload.importantDateLabel}`,
       occasionType: 'Birthday',
       monthDay,
-      year: input.importantDateYear || '',
-      notes: input.memories || '',
+      year: payload.importantDateYear,
+      notes: payload.memories,
       reminderDaysBefore: 2,
       preferredChannel: 'whatsapp',
       autoSend: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return { id, ...payload } as PersonalContact;
+    return { id, ...payload, avatarUri: input.avatarUri } as PersonalContact;
   } catch {
     await apiPost('/api/mobile/contacts', {
       category: 'personal',
-      name: input.name,
-      relationship: input.relationship,
+      name: payload.name,
+      relationship: payload.relationship,
       importantDate: monthDay,
-      importantDateLabel: input.importantDateLabel,
-      notes: input.memories,
-      phone: input.phone,
-      email: input.email,
+      importantDateLabel: payload.importantDateLabel,
+      notes: payload.memories,
+      phone: payload.phone,
+      email: payload.email,
     });
-    return { id, ...payload } as PersonalContact;
+    return { id, ...payload, avatarUri: input.avatarUri } as PersonalContact;
   }
 }
 
@@ -272,18 +333,21 @@ export async function saveBusinessContact(uid: string, input: Omit<BusinessConta
   const monthDay = /^\d{2}-\d{2}$/.test(input.importantDate || '') ? input.importantDate : '01-01';
   const payload = {
     ownerId: uid,
-    name: input.name,
-    businessName: input.businessName || input.name,
-    relationship: input.relationship || 'Client',
+    name: input.name.slice(0, 120),
+    businessName: (input.businessName || input.name).slice(0, 120),
+    relationship: (input.relationship || 'Client').slice(0, 80),
     importantDate: monthDay,
-    importantDateLabel: input.importantDateLabel || 'Client Milestone',
-    importantDateYear: input.importantDateYear || '',
-    businessNotes: input.businessNotes || '',
-    phone: input.phone || '',
-    email: input.email || '',
-    channels: input.channels || '',
-    accountTier: input.accountTier || 'Standard',
+    importantDateLabel: (input.importantDateLabel || 'Client Milestone').slice(0, 60),
+    importantDateYear: (input.importantDateYear || '').slice(0, 10),
+    businessNotes: (input.businessNotes || '').slice(0, 1500),
+    phone: (input.phone || '').slice(0, 40),
+    email: (input.email || '').slice(0, 160),
+    channels: (input.channels || '').slice(0, 200),
+    accountTier: (input.accountTier || 'Standard').slice(0, 60),
   };
+  if (input.avatarUri) {
+    await saveLocalAvatar(uid, id, input.avatarUri);
+  }
   try {
     await setDoc(doc(db, 'business_contacts', id), {
       ...payload,
@@ -291,36 +355,58 @@ export async function saveBusinessContact(uid: string, input: Omit<BusinessConta
       updatedAt: serverTimestamp(),
     });
     const occId = `occ_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    await setDoc(doc(db, 'special_occasions', occId), {
+    await setDoc(doc(db, 'occasions', occId), {
       ownerId: uid,
       category: 'business',
       contactId: id,
-      contactName: input.name,
-      title: `${input.name} · ${input.importantDateLabel || 'Client Milestone'}`,
+      contactName: payload.name,
+      title: `${payload.name} · ${payload.importantDateLabel}`,
       occasionType: 'Customer Milestone',
       monthDay,
-      year: input.importantDateYear || '',
-      notes: input.businessNotes || '',
+      year: payload.importantDateYear,
+      notes: payload.businessNotes,
       reminderDaysBefore: 2,
       preferredChannel: 'email',
       autoSend: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return { id, ...payload } as BusinessContact;
+    return { id, ...payload, avatarUri: input.avatarUri } as BusinessContact;
   } catch {
     await apiPost('/api/mobile/contacts', {
       category: 'business',
-      name: input.name,
-      businessName: input.businessName,
-      relationship: input.relationship,
+      name: payload.name,
+      businessName: payload.businessName,
+      relationship: payload.relationship,
       importantDate: monthDay,
-      importantDateLabel: input.importantDateLabel,
-      notes: input.businessNotes,
-      phone: input.phone,
-      email: input.email,
+      importantDateLabel: payload.importantDateLabel,
+      notes: payload.businessNotes,
+      phone: payload.phone,
+      email: payload.email,
     });
-    return { id, ...payload } as BusinessContact;
+    return { id, ...payload, avatarUri: input.avatarUri } as BusinessContact;
+  }
+}
+
+export async function updateContactMobile(
+  uid: string,
+  category: ContactCategory,
+  id: string,
+  updates: Record<string, string>,
+) {
+  const { avatarUri, ...firestoreFields } = updates;
+  if (avatarUri) {
+    await saveLocalAvatar(uid, id, avatarUri);
+  }
+  if (Object.keys(firestoreFields).length === 0) return;
+  const col = category === 'personal' ? 'personal_contacts' : 'business_contacts';
+  try {
+    await updateDoc(doc(db, col, id), {
+      ...firestoreFields,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    await apiPatch(`/api/mobile/contacts/${category}/${encodeURIComponent(id)}`, firestoreFields);
   }
 }
 
@@ -331,4 +417,83 @@ export async function removeContact(category: ContactCategory, id: string) {
   } catch {
     await apiDelete(`/api/mobile/contacts/${category}/${encodeURIComponent(id)}`);
   }
+}
+
+export async function createScheduledTriggerMobile(
+  payload: Omit<ScheduledTrigger, 'id' | 'ownerId' | 'deliveryMethod' | 'deliveryNote'>,
+) {
+  return apiPost<{ ok: boolean; id: string; trigger: ScheduledTrigger }>('/api/mobile/triggers', payload);
+}
+
+export async function deleteScheduledTriggerMobile(id: string) {
+  return apiDelete<{ ok: boolean }>(`/api/mobile/triggers/${encodeURIComponent(id)}`);
+}
+
+export async function startMobileFlutterwaveCheckout(params: {
+  plan: 'monthly' | 'annual';
+  mode: 'paid' | 'trial';
+  autoRenew?: boolean;
+}): Promise<{ upgraded: boolean; message: string }> {
+  const session = await apiPost<{
+    flutterwaveConfigured?: boolean;
+    url?: string;
+    txRef?: string;
+  }>('/api/subscription/create-flutterwave-session', {
+    plan: params.plan,
+    mode: params.mode,
+    autoRenew: params.autoRenew ?? true,
+    originUrl: API_BASE_URL,
+    mobileReturn: true,
+  });
+
+  if (!session.flutterwaveConfigured || !session.url) {
+    throw new Error('Flutterwave checkout is not configured on the server yet.');
+  }
+
+  const result = await WebBrowser.openAuthSessionAsync(session.url, 'keepup://payment-callback');
+  if (result.type !== 'success' || !result.url) {
+    return { upgraded: false, message: 'Checkout closed before completion.' };
+  }
+
+  const queryStart = result.url.indexOf('?');
+  const qs = queryStart >= 0 ? result.url.slice(queryStart + 1) : '';
+  const urlParams = new URLSearchParams(qs);
+  const status = urlParams.get('status') || '';
+  const flwTransactionId = urlParams.get('transaction_id') || '';
+  const flwTxRef = urlParams.get('tx_ref') || session.txRef || '';
+
+  if (status !== 'successful' && status !== 'completed') {
+    return {
+      upgraded: false,
+      message: `Payment was not completed (status: ${status || 'cancelled'}).`,
+    };
+  }
+
+  const verified = await apiPost<{
+    status?: string;
+    plan?: string;
+    subscription?: UserSubscription;
+  }>('/api/subscription/verify-payment', {
+    plan: params.plan,
+    mode: params.mode,
+    autoRenew: params.autoRenew ?? true,
+    flwTransactionId,
+    flwTxRef,
+  });
+
+  if (verified.subscription && auth.currentUser) {
+    await setDoc(
+      doc(db, 'subscriptions', auth.currentUser.uid),
+      { ...verified.subscription, updatedAt: serverTimestamp() },
+      { merge: true },
+    ).catch(() => undefined);
+  }
+
+  return {
+    upgraded: true,
+    message:
+      params.mode === 'trial'
+        ? 'Your 7-Day Pro Trial is now active!'
+        : `Upgraded to Pro ${params.plan === 'annual' ? 'Annual' : 'Monthly'}!`,
+  };
 }

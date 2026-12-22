@@ -21,10 +21,14 @@ import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import {
   Bell,
+  BookOpen,
   Calendar,
   Camera,
   CheckCircle2,
+  Clock,
   Home,
+  Menu,
+  Mic,
   Moon,
   Plus,
   Settings,
@@ -36,7 +40,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OnboardingCarousel } from './src/components/OnboardingCarousel';
 import { API_BASE_URL } from './src/config';
 import { auth, db } from './src/firebase';
@@ -44,22 +48,29 @@ import { AgentTab } from './src/screens/AgentTab';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { ContactsTab, type SaveContactInput } from './src/screens/ContactsTab';
 import { DashboardTab } from './src/screens/DashboardTab';
+import { MessagesTab } from './src/screens/MessagesTab';
 import { OFFLINE_TEMPLATES, OccasionsTab } from './src/screens/OccasionsTab';
 import { SettingsTab, type MobileSupportTicket } from './src/screens/SettingsTab';
 import { SetupScreen } from './src/screens/SetupScreen';
 import {
   apiPost,
+  fetchPublicConfig,
   loadOfflineCache,
   saveBusinessContact,
   saveOfflineCache,
   savePersonalContact,
   syncWorkspaceOnline,
-  fetchPublicConfig,
+  updateContactMobile,
 } from './src/services/api';
 import {
+  getDeviceExpoPushToken,
   openChannelIntent,
-  requestAndroidNotificationPermission,
+  scheduleLocalReminder,
   scheduleOfflineOccasionReminders,
+  setupMobileNotifications,
+  startVoiceNoteRecording,
+  stopVoiceNoteRecording,
+  triggerHapticPulse,
 } from './src/services/native';
 import { useAuroraTheme } from './src/theme';
 import type {
@@ -68,6 +79,7 @@ import type {
   ChannelType,
   ContactCategory,
   PersonalContact,
+  ScheduledTrigger,
   SpecialOccasion,
   UserProfile,
   UserSubscription,
@@ -75,7 +87,16 @@ import type {
 
 WebBrowser.maybeCompleteAuthSession();
 
-type TabId = 'home' | 'contacts' | 'agent' | 'occasions' | 'settings';
+type ScreenId = 'home' | 'contacts' | 'occasions' | 'messages' | 'agent' | 'settings';
+
+interface QueuedVoiceNote {
+  cat: ContactCategory;
+  contactId: string;
+  contactName: string;
+  uri: string;
+  base64: string;
+  mimeType: string;
+}
 
 export default function App() {
   return (
@@ -86,6 +107,7 @@ export default function App() {
 }
 
 function KeePupNativeApp() {
+  const insets = useSafeAreaInsets();
   const { palette, setMode } = useAuroraTheme('auto');
 
   const [bootReady, setBootReady] = useState(false);
@@ -97,16 +119,21 @@ function KeePupNativeApp() {
   const [user, setUser] = useState<User | null>(null);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
+  const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const [personalContacts, setPersonalContacts] = useState<PersonalContact[]>([]);
   const [businessContacts, setBusinessContacts] = useState<BusinessContact[]>([]);
   const [occasions, setOccasions] = useState<SpecialOccasion[]>([]);
+  const [scheduledTriggers, setScheduledTriggers] = useState<ScheduledTrigger[]>([]);
 
   const [supportTickets, setSupportTickets] = useState<MobileSupportTicket[]>([]);
   const [unreadSupport, setUnreadSupport] = useState(0);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [messagesSubTab, setMessagesSubTab] = useState<'library' | 'triggers'>('library');
+
   const [publicConfig, setPublicConfig] = useState<{
     trialDays?: number;
     monthlyPriceUsd?: number;
@@ -114,10 +141,16 @@ function KeePupNativeApp() {
     announcementBanner?: string;
     announcementEnabled?: boolean;
     featureHighlights?: string[];
+    freeLimits?: { maxContacts?: number; maxTemplates?: number };
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [activeScreen, setActiveScreen] = useState<ScreenId>('home');
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+
+  // Quick Speak Memory Modal (Mobile-Only Feature)
+  const [speakModalOpen, setSpeakModalOpen] = useState(false);
+  const [speakRecActive, setSpeakRecActive] = useState(false);
+  const [speakTargetId, setSpeakTargetId] = useState('');
 
   // Add Contact Modal
   const [addOpen, setAddOpen] = useState(false);
@@ -139,6 +172,15 @@ function KeePupNativeApp() {
     setTimeout(() => setNotice(null), 4000);
   }, []);
 
+  const registerDevicePush = useCallback(async () => {
+    if (!auth.currentUser) return;
+    const tok = await getDeviceExpoPushToken();
+    if (tok) {
+      setExpoPushToken(tok);
+      await apiPost('/api/mobile/push-token', { token: tok }).catch(() => undefined);
+    }
+  }, []);
+
   useEffect(() => {
     void (async () => {
       const [onb, prm, pubCfg] = await Promise.all([
@@ -152,8 +194,24 @@ function KeePupNativeApp() {
       setBootReady(true);
     })();
 
-    const notifSub = Notifications.addNotificationResponseReceivedListener(() => {
-      setActiveTab('occasions');
+    const notifSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data as Record<string, string | undefined>;
+      const actionId = response.actionIdentifier;
+      if (actionId === 'SNOOZE_2H') {
+        void scheduleLocalReminder(
+          response.notification.request.content.title || 'Kee Pup Reminder',
+          response.notification.request.content.body || 'Snoozed reminder ready!',
+          7200,
+          data,
+        );
+        showNotice('Snoozed reminder for 2 hours!', 'ok');
+        return;
+      }
+      if (data?.screen === 'settings') {
+        setActiveScreen('settings');
+        return;
+      }
+      setActiveScreen('occasions');
     });
 
     if (!__DEV__ && Updates.isEnabled) {
@@ -171,7 +229,7 @@ function KeePupNativeApp() {
     }
 
     return () => notifSub.remove();
-  }, []);
+  }, [showNotice]);
 
   const refreshSupport = useCallback(async () => {
     if (!auth.currentUser) return;
@@ -196,41 +254,65 @@ function KeePupNativeApp() {
   const flushOfflineQueue = useCallback(async (uid: string) => {
     try {
       const raw = await AsyncStorage.getItem(`@keepup_offline_queue_${uid}`);
-      if (!raw) return;
-      const pending = JSON.parse(raw) as SaveContactInput[];
-      if (!Array.isArray(pending) || pending.length === 0) return;
-      for (const item of pending) {
-        if (item.category === 'personal') {
-          await savePersonalContact(uid, {
-            name: item.name,
-            relationship: item.relationship,
-            importantDate: item.importantDate,
-            importantDateLabel: item.importantDateLabel,
-            importantDateYear: '',
-            memories: item.notes || '',
-            phone: item.phone,
-            email: item.email,
-            socialMedia: '',
-            giftIdeas: '',
-            location: '',
-          });
-        } else {
-          await saveBusinessContact(uid, {
-            name: item.name,
-            businessName: item.businessName || item.name,
-            relationship: item.relationship,
-            importantDate: item.importantDate,
-            importantDateLabel: item.importantDateLabel,
-            importantDateYear: '',
-            businessNotes: item.notes || '',
-            phone: item.phone,
-            email: item.email,
-            channels: '',
-            accountTier: 'Standard',
-          });
+      if (raw) {
+        const pending = JSON.parse(raw) as SaveContactInput[];
+        for (const item of pending) {
+          if (item.category === 'personal') {
+            await savePersonalContact(uid, {
+              name: item.name,
+              relationship: item.relationship,
+              importantDate: item.importantDate,
+              importantDateLabel: item.importantDateLabel,
+              importantDateYear: '',
+              memories: item.notes || '',
+              phone: item.phone,
+              email: item.email,
+              socialMedia: '',
+              giftIdeas: item.giftIdeas || '',
+              location: item.location || '',
+              avatarUri: item.avatarUri,
+            });
+          } else {
+            await saveBusinessContact(uid, {
+              name: item.name,
+              businessName: item.businessName || item.name,
+              relationship: item.relationship,
+              importantDate: item.importantDate,
+              importantDateLabel: item.importantDateLabel,
+              importantDateYear: '',
+              businessNotes: item.notes || '',
+              phone: item.phone,
+              email: item.email,
+              channels: '',
+              accountTier: 'Standard',
+              avatarUri: item.avatarUri,
+            });
+          }
         }
+        await AsyncStorage.removeItem(`@keepup_offline_queue_${uid}`);
       }
-      await AsyncStorage.removeItem(`@keepup_offline_queue_${uid}`);
+
+      const rawVoice = await AsyncStorage.getItem(`@keepup_voice_queue_${uid}`);
+      if (rawVoice) {
+        const voiceItems = JSON.parse(rawVoice) as QueuedVoiceNote[];
+        for (const v of voiceItems) {
+          const res = await apiPost<{ transcript?: string }>('/api/ai/transcribe', {
+            audioBase64: v.base64,
+            mimeType: v.mimeType,
+          });
+          if (res.transcript) {
+            await updateContactMobile(
+              uid,
+              v.cat,
+              v.contactId,
+              v.cat === 'personal'
+                ? { memories: `[Voice Note] ${res.transcript}` }
+                : { businessNotes: `[Voice Note] ${res.transcript}` },
+            );
+          }
+        }
+        await AsyncStorage.removeItem(`@keepup_voice_queue_${uid}`);
+      }
     } catch {
       // keep queue until network succeeds
     }
@@ -252,11 +334,13 @@ function KeePupNativeApp() {
         setPersonalContacts(ws.personalContacts);
         setBusinessContacts(ws.businessContacts);
         setOccasions(ws.occasions);
+        setScheduledTriggers(ws.scheduledTriggers);
         setIsOffline(false);
 
         await saveOfflineCache(firebaseUser.uid, ws);
         void scheduleOfflineOccasionReminders(ws.occasions);
         void refreshSupport();
+        void registerDevicePush();
       } catch (err) {
         const cached = await loadOfflineCache<{
           profile: UserProfile;
@@ -264,6 +348,7 @@ function KeePupNativeApp() {
           personalContacts: PersonalContact[];
           businessContacts: BusinessContact[];
           occasions: SpecialOccasion[];
+          scheduledTriggers?: ScheduledTrigger[];
         }>(firebaseUser.uid);
         if (cached) {
           setProfile(cached.profile);
@@ -271,6 +356,7 @@ function KeePupNativeApp() {
           setPersonalContacts(cached.personalContacts);
           setBusinessContacts(cached.businessContacts);
           setOccasions(cached.occasions);
+          setScheduledTriggers(cached.scheduledTriggers || []);
           setIsOffline(true);
         } else {
           showNotice(
@@ -282,7 +368,7 @@ function KeePupNativeApp() {
         setLoadingWorkspace(false);
       }
     },
-    [flushOfflineQueue, refreshSupport, showNotice],
+    [flushOfflineQueue, refreshSupport, registerDevicePush, showNotice],
   );
 
   useEffect(() => {
@@ -296,11 +382,25 @@ function KeePupNativeApp() {
         setPersonalContacts([]);
         setBusinessContacts([]);
         setOccasions([]);
+        setScheduledTriggers([]);
       }
       setAuthReady(true);
     });
     return unsub;
   }, [loadUserWorkspace]);
+
+  const handleQueueOfflineVoiceNote = async (
+    cat: ContactCategory,
+    contactId: string,
+    contactName: string,
+    rec: { uri: string; base64: string; mimeType: string },
+  ) => {
+    if (!user) return;
+    const raw = await AsyncStorage.getItem(`@keepup_voice_queue_${user.uid}`);
+    const list = raw ? (JSON.parse(raw) as QueuedVoiceNote[]) : [];
+    list.push({ cat, contactId, contactName, ...rec });
+    await AsyncStorage.setItem(`@keepup_voice_queue_${user.uid}`, JSON.stringify(list));
+  };
 
   const handleSaveContactOfflineAware = async (
     input: SaveContactInput,
@@ -319,8 +419,9 @@ function KeePupNativeApp() {
           phone: input.phone,
           email: input.email,
           socialMedia: '',
-          giftIdeas: '',
-          location: '',
+          giftIdeas: input.giftIdeas || '',
+          location: input.location || '',
+          avatarUri: input.avatarUri,
         });
       } else {
         await saveBusinessContact(user.uid, {
@@ -335,13 +436,13 @@ function KeePupNativeApp() {
           email: input.email,
           channels: '',
           accountTier: 'Standard',
+          avatarUri: input.avatarUri,
         });
       }
       if (!options?.skipReload) {
         await loadUserWorkspace(user);
       }
     } catch {
-      // Queue locally for offline use & sync when back online
       const raw = await AsyncStorage.getItem(`@keepup_offline_queue_${user.uid}`);
       const queue = raw ? (JSON.parse(raw) as SaveContactInput[]) : [];
       queue.push(input);
@@ -361,7 +462,6 @@ function KeePupNativeApp() {
         reminderDaysBefore: 2,
         preferredChannel: input.category === 'personal' ? 'whatsapp' : 'email',
         autoSend: false,
-        status: 'upcoming',
       };
       const nextOccs = [...occasions, localOcc];
       setOccasions(nextOccs);
@@ -383,6 +483,7 @@ function KeePupNativeApp() {
             socialMedia: '',
             giftIdeas: '',
             location: '',
+            avatarUri: input.avatarUri,
           },
         ];
         setPersonalContacts(nextP);
@@ -392,6 +493,7 @@ function KeePupNativeApp() {
           personalContacts: nextP,
           businessContacts,
           occasions: nextOccs,
+          scheduledTriggers,
         });
       } else {
         const nextB = [
@@ -410,6 +512,7 @@ function KeePupNativeApp() {
             email: input.email,
             channels: '',
             accountTier: 'Standard',
+            avatarUri: input.avatarUri,
           },
         ];
         setBusinessContacts(nextB);
@@ -419,6 +522,7 @@ function KeePupNativeApp() {
           personalContacts,
           businessContacts: nextB,
           occasions: nextOccs,
+          scheduledTriggers,
         });
       }
       void scheduleOfflineOccasionReminders(nextOccs);
@@ -430,7 +534,7 @@ function KeePupNativeApp() {
   const handleGrantPermissions = async () => {
     setPermsBusy(true);
     try {
-      await requestAndroidNotificationPermission().catch(() => false);
+      await setupMobileNotifications().catch(() => false);
       await Contacts.requestPermissionsAsync().catch(() => undefined);
       await ImagePicker.requestCameraPermissionsAsync().catch(() => undefined);
     } finally {
@@ -476,6 +580,16 @@ function KeePupNativeApp() {
     setProfile({ ...profile, ...updates });
   };
 
+  const handleToggleFavorite = async (msgId: string) => {
+    if (!profile) return;
+    const current = profile.favoriteMessageIds || [];
+    const next = current.includes(msgId)
+      ? current.filter((x) => x !== msgId)
+      : [...current, msgId].slice(0, 100);
+    await handleSaveProfile({ favoriteMessageIds: next });
+    triggerHapticPulse('tap');
+  };
+
   const handleAddContactModal = async () => {
     if (!user || !addName.trim()) return;
     setAddSaving(true);
@@ -495,6 +609,7 @@ function KeePupNativeApp() {
       setAddPhone('');
       setAddEmail('');
       setAddOpen(false);
+      triggerHapticPulse('celebrate');
       showNotice('Contact & occasion saved!', 'ok');
     } finally {
       setAddSaving(false);
@@ -568,20 +683,27 @@ function KeePupNativeApp() {
     }
   };
 
+  const isProUser = Boolean(
+    subscription &&
+      subscription.plan !== 'free' &&
+      subscription.status !== 'expired' &&
+      new Date(subscription.expiresAtIso).getTime() > Date.now(),
+  );
+
   const NoticeBanner = notice ? (
     <View
       style={{
         position: 'absolute',
-        top: 52,
+        top: Math.max(insets.top, 20) + 12,
         left: 16,
         right: 16,
-        zIndex: 80,
+        zIndex: 90,
         backgroundColor: palette.card,
         borderColor: notice.tone === 'err' ? '#ef4444' : palette.teal,
         borderWidth: 1.5,
         borderRadius: 16,
         padding: 14,
-        elevation: 8,
+        elevation: 12,
       }}
     >
       <Text style={{ color: palette.text, fontSize: 13, fontWeight: '700' }}>{notice.text}</Text>
@@ -663,9 +785,9 @@ function KeePupNativeApp() {
           </View>
 
           {[
-            { icon: Bell, title: 'Notifications', desc: 'Get reminded 2 days before birthdays & milestones.' },
-            { icon: Users, title: 'Phone Contacts', desc: 'Import friends and clients in one tap.' },
-            { icon: Camera, title: 'Camera', desc: 'Snap handwritten lists or business cards with AI.' },
+            { icon: Bell, title: 'Notifications', desc: 'Get reminded before birthdays & support replies.' },
+            { icon: Users, title: 'Phone Contacts', desc: 'Import friends & clients with smart name matching.' },
+            { icon: Camera, title: 'Camera & Mic', desc: 'Scan written lists or record voice memories.' },
           ].map((item) => {
             const Icon = item.icon;
             return (
@@ -746,16 +868,17 @@ function KeePupNativeApp() {
     );
   }
 
-  const navItems: Array<{ id: TabId; label: string; icon: typeof Home }> = [
-    { id: 'home', label: 'Home', icon: Home },
-    { id: 'contacts', label: 'Contacts', icon: Users },
-    { id: 'agent', label: 'AI Agent', icon: Sparkles },
-    { id: 'occasions', label: 'Occasions', icon: Calendar },
-    { id: 'settings', label: 'Settings', icon: Settings },
-  ];
+  const screenTitles: Record<ScreenId, string> = {
+    home: 'Home',
+    contacts: 'Contacts',
+    occasions: 'Calendar',
+    messages: '120 Wishes',
+    agent: 'AI Agent',
+    settings: 'Settings',
+  };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }} edges={['top', 'bottom']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }} edges={['top']}>
       <StatusBar style={palette.isDark ? 'light' : 'dark'} />
       {NoticeBanner}
 
@@ -766,7 +889,7 @@ function KeePupNativeApp() {
           alignItems: 'center',
           justifyContent: 'space-between',
           paddingHorizontal: 16,
-          paddingVertical: 12,
+          paddingVertical: 11,
           borderBottomWidth: 1,
           borderBottomColor: palette.cardBorder,
           backgroundColor: palette.navBg,
@@ -775,7 +898,7 @@ function KeePupNativeApp() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Image
             source={require('./assets/icon.png')}
-            style={{ width: 36, height: 36, borderRadius: 10 }}
+            style={{ width: 34, height: 34, borderRadius: 10 }}
             resizeMode="cover"
           />
           <View>
@@ -783,7 +906,7 @@ function KeePupNativeApp() {
               KEE PUP
             </Text>
             <Text style={{ color: palette.text, fontSize: 17, fontWeight: '900' }}>
-              {navItems.find((n) => n.id === activeTab)?.label}
+              {screenTitles[activeScreen]}
             </Text>
           </View>
         </View>
@@ -838,20 +961,6 @@ function KeePupNativeApp() {
           >
             {palette.isDark ? <Sun size={17} color="#fbbf24" /> : <Moon size={17} color={palette.teal} />}
           </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setAddOpen(true)}
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 12,
-              backgroundColor: palette.teal,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Plus size={18} color="#fff" />
-          </TouchableOpacity>
         </View>
       </View>
 
@@ -886,14 +995,14 @@ function KeePupNativeApp() {
         >
           <WifiOff size={14} color={palette.teal} />
           <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
-            Offline Mode · Tap here to reconnect &amp; sync
+            Offline Mode · Tap to reconnect &amp; sync
           </Text>
         </TouchableOpacity>
       )}
 
       {/* Main Content */}
       <View style={{ flex: 1 }}>
-        {activeTab === 'home' && profile && (
+        {activeScreen === 'home' && profile && (
           <DashboardTab
             palette={palette}
             profile={profile}
@@ -903,18 +1012,29 @@ function KeePupNativeApp() {
             businessContacts={businessContacts}
             occasions={occasions}
             onOpenComposer={(o) => void openComposer(o)}
-            onOpenAgent={() => setActiveTab('agent')}
-            onOpenOccasions={() => setActiveTab('occasions')}
-            onOpenPlans={() => setActiveTab('settings')}
+            onOpenAgent={() => setActiveScreen('agent')}
+            onOpenOccasions={() => setActiveScreen('occasions')}
+            onOpenMessages={() => {
+              setMessagesSubTab('library');
+              setActiveScreen('messages');
+            }}
+            onOpenContacts={() => setActiveScreen('contacts')}
+            onOpenSpeakNote={() => {
+              setSpeakTargetId(personalContacts[0]?.id || businessContacts[0]?.id || '');
+              setSpeakModalOpen(true);
+            }}
+            onOpenPlans={() => setActiveScreen('settings')}
             onNotice={showNotice}
           />
         )}
-        {activeTab === 'contacts' && (
+        {activeScreen === 'contacts' && (
           <ContactsTab
             palette={palette}
+            uid={user.uid}
             personalContacts={personalContacts}
             businessContacts={businessContacts}
             onSaveContact={handleSaveContactOfflineAware}
+            onQueueOfflineVoiceNote={handleQueueOfflineVoiceNote}
             onRefresh={() => loadUserWorkspace(user)}
             onOpenAdd={(cat) => {
               setAddCat(cat);
@@ -923,7 +1043,32 @@ function KeePupNativeApp() {
             onNotice={showNotice}
           />
         )}
-        {activeTab === 'agent' && profile && (
+        {activeScreen === 'occasions' && (
+          <OccasionsTab
+            palette={palette}
+            occasions={occasions}
+            onOpenComposer={(o, preset) => void openComposer(o, preset)}
+            onNotice={showNotice}
+          />
+        )}
+        {activeScreen === 'messages' && profile && (
+          <MessagesTab
+            palette={palette}
+            uid={user.uid}
+            isProUser={isProUser}
+            maxFreeTemplates={publicConfig?.freeLimits?.maxTemplates ?? 12}
+            favoriteMessageIds={profile.favoriteMessageIds || []}
+            personalContacts={personalContacts}
+            businessContacts={businessContacts}
+            scheduledTriggers={scheduledTriggers}
+            initialSubTab={messagesSubTab}
+            onToggleFavorite={handleToggleFavorite}
+            onRefreshTriggers={() => loadUserWorkspace(user)}
+            onUpgrade={() => setActiveScreen('settings')}
+            onNotice={showNotice}
+          />
+        )}
+        {activeScreen === 'agent' && profile && (
           <AgentTab
             palette={palette}
             profile={profile}
@@ -947,22 +1092,17 @@ function KeePupNativeApp() {
             onNotice={showNotice}
           />
         )}
-        {activeTab === 'occasions' && (
-          <OccasionsTab
-            palette={palette}
-            occasions={occasions}
-            onOpenComposer={(o, preset) => void openComposer(o, preset)}
-            onNotice={showNotice}
-          />
-        )}
-        {activeTab === 'settings' && profile && (
+        {activeScreen === 'settings' && profile && (
           <SettingsTab
             palette={palette}
             profile={profile}
             subscription={subscription}
             publicConfig={publicConfig}
+            expoPushToken={expoPushToken}
             supportTickets={supportTickets}
             onSaveProfile={handleSaveProfile}
+            onRefreshWorkspace={() => loadUserWorkspace(user)}
+            onRegisterPush={registerDevicePush}
             onRefreshSupport={refreshSupport}
             onMarkTicketRead={markTicketRead}
             onReplayOnboarding={() => setOnboarded(false)}
@@ -972,42 +1112,333 @@ function KeePupNativeApp() {
         )}
       </View>
 
-      {/* Bottom Native Tab Bar */}
+      {/* Web-Matched Native Bottom Nav with Floating (+) Center Glow Button & Safe Android Nav Bar Clearance */}
       <View
         style={{
           flexDirection: 'row',
+          alignItems: 'center',
           borderTopWidth: 1,
           borderTopColor: palette.cardBorder,
           backgroundColor: palette.navBg,
-          paddingTop: 8,
-          paddingBottom: 8,
+          paddingTop: 10,
+          paddingBottom: Math.max(insets.bottom, 16) + 8,
+          paddingHorizontal: 6,
+          elevation: 14,
         }}
       >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <TouchableOpacity
-              key={item.id}
-              onPress={() => setActiveTab(item.id)}
-              style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 }}
-            >
-              <Icon size={20} color={active ? palette.teal : palette.textMuted} />
-              <Text
-                style={{
-                  color: active ? palette.tealText : palette.textMuted,
-                  fontSize: 10,
-                  fontWeight: active ? '800' : '600',
-                }}
-              >
-                {item.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+        <TouchableOpacity
+          onPress={() => setActiveScreen('home')}
+          style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 }}
+        >
+          <Home size={20} color={activeScreen === 'home' ? palette.teal : palette.textMuted} />
+          <Text
+            style={{
+              color: activeScreen === 'home' ? palette.tealText : palette.textMuted,
+              fontSize: 10,
+              fontWeight: activeScreen === 'home' ? '800' : '600',
+            }}
+          >
+            Home
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => setActiveScreen('contacts')}
+          style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 }}
+        >
+          <Users size={20} color={activeScreen === 'contacts' ? palette.teal : palette.textMuted} />
+          <Text
+            style={{
+              color: activeScreen === 'contacts' ? palette.tealText : palette.textMuted,
+              fontSize: 10,
+              fontWeight: activeScreen === 'contacts' ? '800' : '600',
+            }}
+          >
+            Contacts
+          </Text>
+        </TouchableOpacity>
+
+        {/* Center Raised Floating (+) Button matching Web Bottom Bar */}
+        <View style={{ width: 68, alignItems: 'center', marginTop: -28 }}>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => {
+              triggerHapticPulse('tap');
+              setAddOpen(true);
+            }}
+            style={{
+              width: 54,
+              height: 54,
+              borderRadius: 27,
+              backgroundColor: palette.teal,
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 3,
+              borderColor: palette.navBg,
+              elevation: 10,
+            }}
+          >
+            <Plus size={26} color="#fff" />
+          </TouchableOpacity>
+        </View>
+
+        <TouchableOpacity
+          onPress={() => setActiveScreen('occasions')}
+          style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 }}
+        >
+          <Calendar size={20} color={activeScreen === 'occasions' ? palette.teal : palette.textMuted} />
+          <Text
+            style={{
+              color: activeScreen === 'occasions' ? palette.tealText : palette.textMuted,
+              fontSize: 10,
+              fontWeight: activeScreen === 'occasions' ? '800' : '600',
+            }}
+          >
+            Calendar
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => setMoreSheetOpen(true)}
+          style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 }}
+        >
+          <Menu
+            size={20}
+            color={
+              activeScreen === 'messages' || activeScreen === 'agent' || activeScreen === 'settings'
+                ? palette.teal
+                : palette.textMuted
+            }
+          />
+          <Text
+            style={{
+              color:
+                activeScreen === 'messages' || activeScreen === 'agent' || activeScreen === 'settings'
+                  ? palette.tealText
+                  : palette.textMuted,
+              fontSize: 10,
+              fontWeight:
+                activeScreen === 'messages' || activeScreen === 'agent' || activeScreen === 'settings'
+                  ? '800'
+                  : '600',
+            }}
+          >
+            More
+          </Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Notifications & Support Modal */}
+      {/* "More" Native Navigation Bottom Sheet */}
+      <Modal visible={moreSheetOpen} transparent animationType="slide">
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setMoreSheetOpen(false)}
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}
+        >
+          <View
+            style={{
+              backgroundColor: palette.card,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 20,
+              paddingBottom: Math.max(insets.bottom, 20) + 8,
+              gap: 10,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <Text style={{ color: palette.text, fontSize: 17, fontWeight: '900' }}>
+                More Tools &amp; Features
+              </Text>
+              <TouchableOpacity onPress={() => setMoreSheetOpen(false)}>
+                <X size={20} color={palette.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {[
+              {
+                label: '120 Wishes Library',
+                sub: isProUser ? 'All 120 templates unlocked' : '12 Free templates across 12 categories',
+                icon: BookOpen,
+                onPress: () => {
+                  setMessagesSubTab('library');
+                  setActiveScreen('messages');
+                },
+              },
+              {
+                label: 'Scheduled Auto-Triggers',
+                sub: `${scheduledTriggers.length} automated wishes armed`,
+                icon: Clock,
+                onPress: () => {
+                  setMessagesSubTab('triggers');
+                  setActiveScreen('messages');
+                },
+              },
+              {
+                label: 'Kee Pup AI Agent',
+                sub: 'Add contacts or craft messages via chat',
+                icon: Sparkles,
+                onPress: () => setActiveScreen('agent'),
+              },
+              {
+                label: 'Settings, Plans & Support',
+                sub: `Account, ${publicConfig?.trialDays ?? 7}-Day Trial & Help Desk`,
+                icon: Settings,
+                onPress: () => setActiveScreen('settings'),
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <TouchableOpacity
+                  key={item.label}
+                  onPress={() => {
+                    setMoreSheetOpen(false);
+                    item.onPress();
+                  }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    backgroundColor: palette.inputBg,
+                    borderRadius: 15,
+                    padding: 14,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 12,
+                      backgroundColor: palette.tealSoft,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Icon size={18} color={palette.teal} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: palette.text, fontSize: 14, fontWeight: '800' }}>
+                      {item.label}
+                    </Text>
+                    <Text style={{ color: palette.textMuted, fontSize: 11 }}>{item.sub}</Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Speak Voice Note Memory Quick Modal */}
+      <Modal visible={speakModalOpen} transparent animationType="slide">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' }}>
+          <View
+            style={{
+              backgroundColor: palette.card,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 22,
+              paddingBottom: Math.max(insets.bottom, 22),
+              gap: 14,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ color: palette.text, fontSize: 17, fontWeight: '900' }}>
+                Speak Offline Voice Memory
+              </Text>
+              <TouchableOpacity onPress={() => setSpeakModalOpen(false)}>
+                <X size={20} color={palette.textMuted} />
+              </TouchableOpacity>
+            </View>
+            <Text style={{ color: palette.textMuted, fontSize: 12 }}>
+              Record a quick memory about someone — works even offline and transcribes into their profile!
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {[...personalContacts, ...businessContacts].slice(0, 15).map((c) => (
+                <TouchableOpacity
+                  key={c.id}
+                  onPress={() => setSpeakTargetId(c.id)}
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                    borderRadius: 10,
+                    backgroundColor: speakTargetId === c.id ? palette.teal : palette.inputBg,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: speakTargetId === c.id ? '#fff' : palette.text,
+                      fontSize: 12,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {c.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <TouchableOpacity
+              onPress={async () => {
+                if (!speakRecActive) {
+                  try {
+                    await startVoiceNoteRecording();
+                    setSpeakRecActive(true);
+                    triggerHapticPulse('tap');
+                  } catch (err) {
+                    showNotice(err instanceof Error ? err.message : 'Microphone permission required.', 'err');
+                  }
+                } else {
+                  setSpeakRecActive(false);
+                  const audio = await stopVoiceNoteRecording();
+                  const pTarget = personalContacts.find((c) => c.id === speakTargetId);
+                  const bTarget = businessContacts.find((c) => c.id === speakTargetId);
+                  const target = pTarget || bTarget;
+                  if (!audio || !target) return;
+                  const cat: ContactCategory = pTarget ? 'personal' : 'business';
+                  try {
+                    const res = await apiPost<{ transcript?: string }>('/api/ai/transcribe', {
+                      audioBase64: audio.base64,
+                      mimeType: audio.mimeType,
+                    });
+                    if (res.transcript) {
+                      await updateContactMobile(
+                        user.uid,
+                        cat,
+                        target.id,
+                        cat === 'personal'
+                          ? { memories: res.transcript }
+                          : { businessNotes: res.transcript },
+                      );
+                      await loadUserWorkspace(user);
+                      setSpeakModalOpen(false);
+                      showNotice(`Voice note saved to ${target.name}!`, 'ok');
+                    }
+                  } catch {
+                    await handleQueueOfflineVoiceNote(cat, target.id, target.name, audio);
+                    setSpeakModalOpen(false);
+                    showNotice(`Queued offline! Will transcribe to ${target.name} when online.`, 'ok');
+                  }
+                }
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                backgroundColor: speakRecActive ? '#ef4444' : palette.teal,
+                borderRadius: 14,
+                paddingVertical: 15,
+              }}
+            >
+              <Mic size={18} color="#fff" />
+              <Text style={{ color: '#fff', fontSize: 15, fontWeight: '800' }}>
+                {speakRecActive ? 'Stop & Transcribe Memory' : 'Start Recording'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Notifications & Support Modal (Clears Android Bottom Nav Cleanly) */}
       <Modal visible={notifModalOpen} transparent animationType="slide">
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
           <View
@@ -1016,7 +1447,8 @@ function KeePupNativeApp() {
               borderTopLeftRadius: 24,
               borderTopRightRadius: 24,
               padding: 20,
-              maxHeight: '75%',
+              paddingBottom: Math.max(insets.bottom, 22) + 8,
+              maxHeight: '78%',
               gap: 12,
             }}
           >
@@ -1037,7 +1469,7 @@ function KeePupNativeApp() {
                     onPress={async () => {
                       setNotifModalOpen(false);
                       if (!t.userReadReply) await markTicketRead(t.id);
-                      setActiveTab('settings');
+                      setActiveScreen('settings');
                     }}
                     style={{
                       backgroundColor: t.userReadReply ? palette.inputBg : palette.tealSoft,
@@ -1054,7 +1486,7 @@ function KeePupNativeApp() {
                 ))}
               {supportTickets.filter((t) => Boolean(t.adminReply)).length === 0 && (
                 <Text style={{ color: palette.textMuted, fontSize: 13 }}>
-                  No new support replies yet. Check Occasions for your upcoming reminders!
+                  No new support replies yet. Check Calendar for your upcoming reminders!
                 </Text>
               )}
             </ScrollView>
@@ -1071,6 +1503,7 @@ function KeePupNativeApp() {
               borderTopLeftRadius: 24,
               borderTopRightRadius: 24,
               padding: 20,
+              paddingBottom: Math.max(insets.bottom, 20) + 8,
               gap: 11,
             }}
           >
@@ -1158,7 +1591,7 @@ function KeePupNativeApp() {
         </View>
       </Modal>
 
-      {/* AI Wish Composer Modal (with Offline Templates + Native Android Share) */}
+      {/* AI Wish Composer Modal (with 12 Offline Templates + Native Android Share) */}
       <Modal visible={Boolean(composerOcc)} transparent animationType="slide">
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
           <View
@@ -1167,6 +1600,7 @@ function KeePupNativeApp() {
               borderTopLeftRadius: 24,
               borderTopRightRadius: 24,
               padding: 20,
+              paddingBottom: Math.max(insets.bottom, 20) + 8,
               gap: 12,
             }}
           >

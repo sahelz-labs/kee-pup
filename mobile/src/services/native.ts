@@ -1,8 +1,15 @@
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
+import {
+  AudioModule,
+  RecordingPresets,
+  createAudioPlayer,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  type AudioPlayer,
+} from 'expo-audio';
 import * as Contacts from 'expo-contacts/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
-import { Linking, Platform } from 'react-native';
+import { Linking, Platform, Share, Vibration } from 'react-native';
 import type { ChannelType } from '../types';
 
 Notifications.setNotificationHandler({
@@ -15,27 +22,60 @@ Notifications.setNotificationHandler({
   }),
 });
 
-export async function requestAndroidNotificationPermission(): Promise<boolean> {
+export async function setupMobileNotifications(): Promise<boolean> {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('keepup-reminders', {
-      name: 'Kee Pup Occasion Reminders',
+      name: 'Kee Pup Occasion Reminders & Support',
       importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#14b8a6',
     });
   }
+  await Notifications.setNotificationCategoryAsync('occasion_vip', [
+    {
+      identifier: 'SEND_WISH_NOW',
+      buttonTitle: 'Send Wish Now',
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: 'SNOOZE_2H',
+      buttonTitle: 'Snooze 2h',
+      options: { opensAppToForeground: false },
+    },
+  ]).catch(() => undefined);
+
   const { status } = await Notifications.requestPermissionsAsync();
   return status === 'granted';
 }
 
-export async function scheduleLocalReminder(title: string, body: string, secondsFromNow = 5) {
-  const granted = await requestAndroidNotificationPermission();
+export async function getDeviceExpoPushToken(): Promise<string | null> {
+  try {
+    const granted = await setupMobileNotifications();
+    if (!granted) return null;
+    const tokenObj = await Notifications.getExpoPushTokenAsync({
+      projectId: 'ee34018e-dbc6-4ce4-9be7-002851505940',
+    });
+    return tokenObj.data || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function scheduleLocalReminder(
+  title: string,
+  body: string,
+  secondsFromNow = 5,
+  data?: Record<string, unknown>,
+) {
+  const granted = await setupMobileNotifications();
   if (!granted) return false;
   await Notifications.scheduleNotificationAsync({
     content: {
       title,
       body,
       sound: true,
+      categoryIdentifier: 'occasion_vip',
+      data: data || {},
     },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
@@ -47,9 +87,15 @@ export async function scheduleLocalReminder(title: string, body: string, seconds
 }
 
 export async function scheduleOfflineOccasionReminders(
-  occasions: Array<{ id: string; title: string; monthDay: string; reminderDaysBefore?: number }>,
+  occasions: Array<{
+    id: string;
+    title: string;
+    contactName?: string;
+    monthDay: string;
+    reminderDaysBefore?: number;
+  }>,
 ): Promise<number> {
-  const granted = await requestAndroidNotificationPermission();
+  const granted = await setupMobileNotifications();
   if (!granted) return 0;
   await Notifications.cancelAllScheduledNotificationsAsync().catch(() => undefined);
   const now = new Date();
@@ -71,8 +117,14 @@ export async function scheduleOfflineOccasionReminders(
       await Notifications.scheduleNotificationAsync({
         content: {
           title: `Kee Pup Reminder: ${occ.title}`,
-          body: `Coming up on ${occ.monthDay} — tap to send a thoughtful wish.`,
+          body: `Coming up on ${occ.monthDay} — tap Send Wish Now or Snooze 2h.`,
           sound: true,
+          categoryIdentifier: 'occasion_vip',
+          data: {
+            occasionId: occ.id,
+            title: occ.title,
+            contactName: occ.contactName || '',
+          },
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
@@ -86,36 +138,115 @@ export async function scheduleOfflineOccasionReminders(
   return scheduled;
 }
 
-export async function importPhoneContacts(limit = 50): Promise<
-  Array<{
-    name: string;
-    phone: string;
-    email: string;
-    importantDate: string;
-  }>
-> {
+export function triggerHapticPulse(pattern: 'tap' | 'celebrate' = 'tap') {
+  try {
+    if (pattern === 'celebrate') {
+      Vibration.vibrate([0, 40, 60, 70]);
+    } else {
+      Vibration.vibrate(25);
+    }
+  } catch {
+    // ignore on simulators
+  }
+}
+
+export interface ImportedPhoneContact {
+  name: string;
+  phone: string;
+  email: string;
+  importantDate: string;
+  avatarUri?: string;
+}
+
+function isPurePhoneNumber(val: string): boolean {
+  const cleaned = val.trim();
+  if (!cleaned) return true;
+  return /^[+\d\s().-]+$/.test(cleaned);
+}
+
+export async function importPhoneContacts(limit = 80): Promise<ImportedPhoneContact[]> {
   const { status } = await Contacts.requestPermissionsAsync();
   if (status !== 'granted') {
     throw new Error('Contacts permission is required to import phone contacts.');
   }
   const { data } = await Contacts.getContactsAsync({
-    fields: [Contacts.Fields.Name, Contacts.Fields.PhoneNumbers, Contacts.Fields.Emails, Contacts.Fields.Birthday],
+    fields: [
+      Contacts.Fields.Name,
+      Contacts.Fields.FirstName,
+      Contacts.Fields.MiddleName,
+      Contacts.Fields.LastName,
+      Contacts.Fields.Nickname,
+      Contacts.Fields.Company,
+      Contacts.Fields.PhoneNumbers,
+      Contacts.Fields.Emails,
+      Contacts.Fields.Birthday,
+      Contacts.Fields.Image,
+    ],
+    sort: Contacts.SortTypes.FirstName,
     pageSize: limit,
   });
-  return data
-    .filter((c) => Boolean(c.name?.trim()))
-    .map((c) => {
-      const mRaw = c.birthday?.month !== undefined ? Number(c.birthday.month) + 1 : 1;
-      const dRaw = c.birthday?.day !== undefined ? Number(c.birthday.day) : 1;
-      const mm = String(mRaw >= 1 && mRaw <= 12 ? mRaw : 1).padStart(2, '0');
-      const dd = String(dRaw >= 1 && dRaw <= 31 ? dRaw : 1).padStart(2, '0');
-      return {
-        name: c.name!.trim().slice(0, 120),
-        phone: (c.phoneNumbers?.[0]?.number || '').trim().slice(0, 40),
-        email: (c.emails?.[0]?.email || '').trim().slice(0, 160),
-        importantDate: `${mm}-${dd}`,
-      };
+
+  const seenKeys = new Set<string>();
+  const results: ImportedPhoneContact[] = [];
+
+  for (const c of data) {
+    const firstLast = [c.firstName, c.middleName, c.lastName]
+      .filter((s): s is string => Boolean(s && s.trim()))
+      .join(' ')
+      .trim();
+    const rawName = (c.name || '').trim();
+    const nickname = (c.nickname || '').trim();
+    const company = (c.company || '').trim();
+    const phone = (c.phoneNumbers?.[0]?.number || '').trim().slice(0, 40);
+    const email = (c.emails?.[0]?.email || '').trim().slice(0, 160);
+
+    // Pick actual human name over numeric string saved in `c.name`
+    const candidates = [firstLast, rawName, nickname, company, email.split('@')[0] || ''];
+    let resolvedName = candidates.find((cand) => cand && !isPurePhoneNumber(cand)) || '';
+    if (!resolvedName) {
+      resolvedName = rawName || phone;
+    }
+    resolvedName = resolvedName.trim().slice(0, 120);
+    if (!resolvedName) continue;
+
+    const dedupeKey = `${resolvedName.toLowerCase()}|${phone.replace(/\D/g, '').slice(-7)}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+
+    const mRaw = c.birthday?.month !== undefined ? Number(c.birthday.month) + 1 : 1;
+    const dRaw = c.birthday?.day !== undefined ? Number(c.birthday.day) : 1;
+    const mm = String(mRaw >= 1 && mRaw <= 12 ? mRaw : 1).padStart(2, '0');
+    const dd = String(dRaw >= 1 && dRaw <= 31 ? dRaw : 1).padStart(2, '0');
+
+    results.push({
+      name: resolvedName,
+      phone,
+      email,
+      importantDate: `${mm}-${dd}`,
+      avatarUri: c.imageAvailable && c.image?.uri ? c.image.uri : undefined,
     });
+  }
+
+  // Prioritize named contacts before bare phone numbers
+  return results.sort((a, b) => {
+    const aNum = isPurePhoneNumber(a.name) ? 1 : 0;
+    const bNum = isPurePhoneNumber(b.name) ? 1 : 0;
+    return aNum - bNum;
+  });
+}
+
+export async function pickAvatarFromGallery(): Promise<string | null> {
+  const lib = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!lib.granted) {
+    throw new Error('Photo library permission is required to choose a contact avatar.');
+  }
+  const res = await ImagePicker.launchImageLibraryAsync({
+    allowsEditing: true,
+    aspect: [1, 1],
+    quality: 0.55,
+  });
+  if (res.canceled || !res.assets[0]?.uri) return null;
+  return res.assets[0].uri;
 }
 
 export async function pickImageForScanner(): Promise<{ base64: string; mimeType: string } | null> {
@@ -166,10 +297,37 @@ export async function openChannelIntent(params: {
     await Linking.openURL(`mailto:${params.email || ''}?subject=${sub}&body=${encodedBody}`);
     return;
   }
-  await Linking.openURL(`sms:?body=${encodedBody}`);
+  await Share.share({ message: params.body });
+}
+
+export async function exportCalendarEvent(params: {
+  title: string;
+  monthDay: string;
+  description?: string;
+}) {
+  const [mm, dd] = (params.monthDay || '01-01').split('-');
+  const yr = new Date().getFullYear();
+  const dt = `${yr}${(mm || '01').padStart(2, '0')}${(dd || '01').padStart(2, '0')}`;
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Sahelz Labs//Kee Pup//EN',
+    'BEGIN:VEVENT',
+    `SUMMARY:${params.title}`,
+    `DTSTART;VALUE=DATE:${dt}`,
+    'RRULE:FREQ=YEARLY',
+    `DESCRIPTION:${(params.description || 'Kee Pup Special Occasion Reminder').replace(/\n/g, ' ')}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\n');
+  await Share.share({
+    title: params.title,
+    message: `${params.title} (${params.monthDay})\n\nSave to Calendar (.ics):\n${ics}`,
+  });
 }
 
 let activePlayer: AudioPlayer | null = null;
+let activeRecorder: InstanceType<typeof AudioModule.AudioRecorder> | null = null;
 
 export async function playBase64Audio(base64: string, mimeType = 'audio/mp3'): Promise<void> {
   if (activePlayer) {
@@ -186,4 +344,37 @@ export async function playBase64Audio(base64: string, mimeType = 'audio/mp3'): P
   const player = createAudioPlayer({ uri });
   activePlayer = player;
   player.play();
+}
+
+export async function startVoiceNoteRecording(): Promise<void> {
+  const { granted } = await requestRecordingPermissionsAsync();
+  if (!granted) {
+    throw new Error('Microphone permission is required to record voice memories.');
+  }
+  await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+  const recorder = new AudioModule.AudioRecorder(RecordingPresets.HIGH_QUALITY);
+  await recorder.prepareToRecordAsync();
+  recorder.record();
+  activeRecorder = recorder;
+}
+
+export async function stopVoiceNoteRecording(): Promise<{ uri: string; base64: string; mimeType: string } | null> {
+  if (!activeRecorder) return null;
+  const rec = activeRecorder;
+  activeRecorder = null;
+  await rec.stop();
+  const uri = rec.uri;
+  if (!uri) return null;
+  const resp = await fetch(uri);
+  const blob = await resp.blob();
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = typeof reader.result === 'string' ? reader.result : '';
+      resolve(res.includes(',') ? res.split(',')[1] : res);
+    };
+    reader.onerror = () => reject(new Error('Failed to encode audio'));
+    reader.readAsDataURL(blob);
+  });
+  return { uri, base64, mimeType: blob.type || 'audio/mp4' };
 }
