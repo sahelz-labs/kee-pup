@@ -1285,6 +1285,246 @@ async function startServer() {
   }, 60000);
 
   // =========================================================================
+  // MOBILE HTTPS WORKSPACE SYNC & CONTACT FALLBACK ROUTES (Authenticated)
+  // =========================================================================
+  app.get('/api/mobile/workspace', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Database service unavailable.' });
+      return;
+    }
+    try {
+      const uid = req.authUser!.uid;
+      const email = req.authUser!.email || '';
+      const displayName = email.split('@')[0] || 'Friend';
+
+      const userRef = adminDb.collection('users').doc(uid);
+      const subRef = adminDb.collection('subscriptions').doc(uid);
+
+      const [userSnap, subSnap, pSnap, bSnap, oSnap] = await Promise.all([
+        userRef.get(),
+        subRef.get(),
+        adminDb.collection('personal_contacts').where('ownerId', '==', uid).get(),
+        adminDb.collection('business_contacts').where('ownerId', '==', uid).get(),
+        adminDb.collection('special_occasions').where('ownerId', '==', uid).get(),
+      ]);
+
+      let profileData = userSnap.exists ? userSnap.data() : null;
+      if (!profileData) {
+        profileData = {
+          uid,
+          email,
+          displayName,
+          photoURL: '',
+          categoryMode: 'unset',
+          voiceBriefingEnabled: true,
+          voiceName: 'Kore',
+          reminderDaysBefore: 2,
+          timezoneName: 'UTC',
+          autoSendEnabled: false,
+          defaultPersonalChannel: 'whatsapp',
+          defaultBusinessChannel: 'email',
+          favoriteMessageIds: [],
+          webhookUrl: '',
+        };
+        await userRef.set({
+          ...profileData,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      }
+
+      let subData = subSnap.exists ? subSnap.data() : null;
+      if (!subData) {
+        const now = new Date();
+        const farFuture = new Date(now.getTime() + 3650 * 24 * 60 * 60 * 1000);
+        subData = {
+          uid,
+          plan: 'free',
+          status: 'active',
+          priceUsd: 0,
+          billingCycle: 'free',
+          activatedAtIso: now.toISOString(),
+          expiresAtIso: farFuture.toISOString(),
+          autoRenew: false,
+          autoRenewConsentAtIso: '',
+          paymentStatus: 'free_tier',
+          paymentMethodLabel: 'Free Forever Plan',
+          lastTransactionId: '',
+          verificationSignature: '',
+          renewalReminderDaysBefore: 5,
+          dismissedNoticeForPeriod: '',
+        };
+        await subRef.set({
+          ...subData,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      }
+
+      res.json({
+        profile: profileData,
+        subscription: subData,
+        personalContacts: pSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        businessContacts: bSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        occasions: oSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to sync workspace.' });
+    }
+  });
+
+  app.post('/api/mobile/profile', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Database service unavailable.' });
+      return;
+    }
+    try {
+      const uid = req.authUser!.uid;
+      const body = req.body as Record<string, unknown>;
+      const allowedKeys = [
+        'categoryMode',
+        'voiceBriefingEnabled',
+        'voiceName',
+        'reminderDaysBefore',
+        'timezoneName',
+        'autoSendEnabled',
+        'defaultPersonalChannel',
+        'defaultBusinessChannel',
+        'displayName',
+      ];
+      const updates: Record<string, unknown> = { updatedAt: new Date() };
+      for (const k of allowedKeys) {
+        if (k in body) updates[k] = body[k];
+      }
+      await adminDb.collection('users').doc(uid).set(updates, { merge: true });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Profile update failed.' });
+    }
+  });
+
+  app.post('/api/mobile/contacts', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Database service unavailable.' });
+      return;
+    }
+    try {
+      const uid = req.authUser!.uid;
+      const body = req.body as {
+        category: 'personal' | 'business';
+        name: string;
+        businessName?: string;
+        relationship?: string;
+        importantDate?: string;
+        importantDateLabel?: string;
+        notes?: string;
+        phone?: string;
+        email?: string;
+      };
+      if (!body.name?.trim()) {
+        res.status(400).json({ error: 'Contact name is required.' });
+        return;
+      }
+      const isBiz = body.category === 'business';
+      const id = `${isBiz ? 'bc' : 'pc'}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const monthDay = /^\d{2}-\d{2}$/.test(body.importantDate || '') ? body.importantDate! : '01-01';
+      const now = new Date();
+
+      if (isBiz) {
+        await adminDb
+          .collection('business_contacts')
+          .doc(id)
+          .set({
+            ownerId: uid,
+            name: body.name.trim(),
+            businessName: (body.businessName || body.name).trim(),
+            relationship: (body.relationship || 'Client').trim(),
+            importantDate: monthDay,
+            importantDateLabel: body.importantDateLabel || 'Client Milestone',
+            importantDateYear: '',
+            businessNotes: body.notes || '',
+            phone: body.phone || '',
+            email: body.email || '',
+            channels: '',
+            accountTier: 'Standard',
+            createdAt: now,
+            updatedAt: now,
+          });
+      } else {
+        await adminDb
+          .collection('personal_contacts')
+          .doc(id)
+          .set({
+            ownerId: uid,
+            name: body.name.trim(),
+            relationship: (body.relationship || 'Friend').trim(),
+            importantDate: monthDay,
+            importantDateLabel: body.importantDateLabel || 'Birthday',
+            importantDateYear: '',
+            memories: body.notes || '',
+            phone: body.phone || '',
+            email: body.email || '',
+            socialMedia: '',
+            giftIdeas: '',
+            location: '',
+            createdAt: now,
+            updatedAt: now,
+          });
+      }
+
+      const occId = `occ_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await adminDb
+        .collection('special_occasions')
+        .doc(occId)
+        .set({
+          ownerId: uid,
+          category: isBiz ? 'business' : 'personal',
+          contactId: id,
+          contactName: body.name.trim(),
+          title: isBiz
+            ? `${body.name.trim()} · ${body.importantDateLabel || 'Client Milestone'}`
+            : `${body.name.trim()}'s ${body.importantDateLabel || 'Birthday'}`,
+          occasionType: isBiz ? 'Customer Milestone' : 'Birthday',
+          monthDay,
+          year: '',
+          notes: body.notes || '',
+          reminderDaysBefore: 2,
+          autoSend: false,
+          preferredChannel: isBiz ? 'email' : 'whatsapp',
+          createdAt: now,
+          updatedAt: now,
+        });
+
+      res.json({ ok: true, id, occId });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to save contact.' });
+    }
+  });
+
+  app.delete('/api/mobile/contacts/:category/:id', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    if (!adminDb) {
+      res.status(503).json({ error: 'Database service unavailable.' });
+      return;
+    }
+    try {
+      const uid = req.authUser!.uid;
+      const category = req.params.category === 'business' ? 'business_contacts' : 'personal_contacts';
+      const id = String(req.params.id || '');
+      const docRef = adminDb.collection(category).doc(id);
+      const snap = await docRef.get();
+      if (snap.exists && snap.data()?.ownerId === uid) {
+        await docRef.delete();
+        await deleteQueryInBatches(
+          adminDb.collection('special_occasions').where('ownerId', '==', uid).where('contactId', '==', id),
+        );
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to delete contact.' });
+    }
+  });
+
+  // =========================================================================
   // AUTO-TRIGGER, PUSH NOTIFICATION & CAPABILITY ROUTES (Authenticated)
   // =========================================================================
   app.get('/api/triggers/capabilities', requireFirebaseUser, (req: AuthedRequest, res) => {

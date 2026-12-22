@@ -42,7 +42,7 @@ interface Props {
   palette: ThemePalette;
   personalContacts: PersonalContact[];
   businessContacts: BusinessContact[];
-  onSaveContact: (input: SaveContactInput) => Promise<void>;
+  onSaveContact: (input: SaveContactInput, options?: { skipReload?: boolean }) => Promise<void>;
   onRefresh: () => Promise<void>;
   onOpenAdd: (cat: ContactCategory) => void;
   onNotice: (msg: string, tone?: 'ok' | 'err') => void;
@@ -98,18 +98,22 @@ export const ContactsTab: React.FC<Props> = ({
         return;
       }
       for (const r of fresh) {
-        await onSaveContact({
-          category,
-          name: r.name,
-          businessName: r.name,
-          relationship: category === 'personal' ? 'Friend' : 'Client',
-          importantDate: r.importantDate || '01-01',
-          importantDateLabel: category === 'personal' ? 'Birthday' : 'Client Milestone',
-          notes: 'Imported from phone contacts',
-          phone: r.phone || '',
-          email: r.email || '',
-        });
+        await onSaveContact(
+          {
+            category,
+            name: r.name,
+            businessName: r.name,
+            relationship: category === 'personal' ? 'Friend' : 'Client',
+            importantDate: r.importantDate || '01-01',
+            importantDateLabel: category === 'personal' ? 'Birthday' : 'Client Milestone',
+            notes: 'Imported from phone contacts',
+            phone: r.phone || '',
+            email: r.email || '',
+          },
+          { skipReload: true },
+        );
       }
+      await onRefresh();
       onNotice(`Imported ${fresh.length} contact(s) from your phone!`, 'ok');
     } catch (err) {
       onNotice(err instanceof Error ? err.message : 'Unable to import phone contacts.', 'err');
@@ -149,20 +153,24 @@ export const ContactsTab: React.FC<Props> = ({
       let added = 0;
       for (const c of found.slice(0, 12)) {
         if (!c.name?.trim()) continue;
-        await onSaveContact({
-          category: c.category || category,
-          name: c.name.trim(),
-          businessName: c.businessName || c.name.trim(),
-          relationship: c.relationship || (category === 'personal' ? 'Friend' : 'Client'),
-          importantDate: c.importantDate || '01-01',
-          importantDateLabel:
-            c.importantDateLabel || (category === 'personal' ? 'Birthday' : 'Client Milestone'),
-          notes: c.notesOrMemories || 'Scanned with AI Camera',
-          phone: c.phone || '',
-          email: c.email || '',
-        });
+        await onSaveContact(
+          {
+            category: c.category || category,
+            name: c.name.trim(),
+            businessName: c.businessName || c.name.trim(),
+            relationship: c.relationship || (category === 'personal' ? 'Friend' : 'Client'),
+            importantDate: c.importantDate || '01-01',
+            importantDateLabel:
+              c.importantDateLabel || (category === 'personal' ? 'Birthday' : 'Client Milestone'),
+            notes: c.notesOrMemories || 'Scanned with AI Camera',
+            phone: c.phone || '',
+            email: c.email || '',
+          },
+          { skipReload: true },
+        );
         added += 1;
       }
+      if (added > 0) await onRefresh();
       onNotice(`Scanned & saved ${added} contact(s)!`, 'ok');
     } catch (err) {
       onNotice(err instanceof Error ? err.message : 'Camera AI scan failed.', 'err');

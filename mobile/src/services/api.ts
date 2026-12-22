@@ -29,6 +29,16 @@ async function authHeaders(): Promise<Record<string, string>> {
   };
 }
 
+export async function apiGet<T>(path: string): Promise<T> {
+  const headers = await authHeaders();
+  const res = await fetch(`${API_BASE_URL}${path}`, { headers });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   const headers = await authHeaders();
   const res = await fetch(`${API_BASE_URL}${path}`, {
@@ -36,6 +46,16 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
     headers,
     body: JSON.stringify(body),
   });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function apiDelete<T>(path: string): Promise<T> {
+  const headers = await authHeaders();
+  const res = await fetch(`${API_BASE_URL}${path}`, { method: 'DELETE', headers });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
@@ -160,65 +180,155 @@ export async function loadWorkspace(uid: string) {
   };
 }
 
+export async function syncWorkspaceOnline(
+  uid: string,
+  email: string,
+  displayName: string,
+  photoURL: string,
+): Promise<{
+  profile: UserProfile;
+  subscription: UserSubscription;
+  personalContacts: PersonalContact[];
+  businessContacts: BusinessContact[];
+  occasions: SpecialOccasion[];
+}> {
+  try {
+    const [prof, sub, ws] = await Promise.all([
+      ensureUserProfile(uid, email, displayName, photoURL),
+      ensureFreeTrial(uid),
+      loadWorkspace(uid),
+    ]);
+    return {
+      profile: prof,
+      subscription: ws.subscription || sub,
+      personalContacts: ws.personalContacts,
+      businessContacts: ws.businessContacts,
+      occasions: ws.occasions,
+    };
+  } catch {
+    // Fallback to Railway Firebase Admin HTTPS API (immune to RN WebChannel drops and email_verified blocks)
+    return await apiGet('/api/mobile/workspace');
+  }
+}
+
 export async function savePersonalContact(uid: string, input: Omit<PersonalContact, 'id' | 'ownerId'>) {
   const id = `pc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const contact: PersonalContact = { id, ownerId: uid, ...input };
-  await setDoc(doc(db, 'personal_contacts', id), {
-    ...contact,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  const occId = `occ_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  await setDoc(doc(db, 'special_occasions', occId), {
-    id: occId,
+  const monthDay = /^\d{2}-\d{2}$/.test(input.importantDate || '') ? input.importantDate : '01-01';
+  const payload = {
     ownerId: uid,
-    category: 'personal',
-    contactId: id,
-    contactName: input.name,
-    title: `${input.name}'s ${input.importantDateLabel || 'Birthday'}`,
-    occasionType: 'Birthday',
-    monthDay: input.importantDate || '01-01',
-    year: input.importantDateYear || '',
-    reminderDaysBefore: 2,
-    preferredChannel: 'whatsapp',
-    autoSend: false,
-    status: 'upcoming',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  return contact;
+    name: input.name,
+    relationship: input.relationship || 'Friend',
+    importantDate: monthDay,
+    importantDateLabel: input.importantDateLabel || 'Birthday',
+    importantDateYear: input.importantDateYear || '',
+    memories: input.memories || '',
+    phone: input.phone || '',
+    email: input.email || '',
+    socialMedia: input.socialMedia || '',
+    giftIdeas: input.giftIdeas || '',
+    location: input.location || '',
+  };
+  try {
+    await setDoc(doc(db, 'personal_contacts', id), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const occId = `occ_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    await setDoc(doc(db, 'special_occasions', occId), {
+      ownerId: uid,
+      category: 'personal',
+      contactId: id,
+      contactName: input.name,
+      title: `${input.name}'s ${input.importantDateLabel || 'Birthday'}`,
+      occasionType: 'Birthday',
+      monthDay,
+      year: input.importantDateYear || '',
+      notes: input.memories || '',
+      reminderDaysBefore: 2,
+      preferredChannel: 'whatsapp',
+      autoSend: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { id, ...payload } as PersonalContact;
+  } catch {
+    await apiPost('/api/mobile/contacts', {
+      category: 'personal',
+      name: input.name,
+      relationship: input.relationship,
+      importantDate: monthDay,
+      importantDateLabel: input.importantDateLabel,
+      notes: input.memories,
+      phone: input.phone,
+      email: input.email,
+    });
+    return { id, ...payload } as PersonalContact;
+  }
 }
 
 export async function saveBusinessContact(uid: string, input: Omit<BusinessContact, 'id' | 'ownerId'>) {
   const id = `bc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const contact: BusinessContact = { id, ownerId: uid, ...input };
-  await setDoc(doc(db, 'business_contacts', id), {
-    ...contact,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  const occId = `occ_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  await setDoc(doc(db, 'special_occasions', occId), {
-    id: occId,
+  const monthDay = /^\d{2}-\d{2}$/.test(input.importantDate || '') ? input.importantDate : '01-01';
+  const payload = {
     ownerId: uid,
-    category: 'business',
-    contactId: id,
-    contactName: input.name,
-    title: `${input.name} · ${input.importantDateLabel || 'Client Milestone'}`,
-    occasionType: 'Customer Milestone',
-    monthDay: input.importantDate || '01-01',
-    year: input.importantDateYear || '',
-    reminderDaysBefore: 2,
-    preferredChannel: 'email',
-    autoSend: false,
-    status: 'upcoming',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  return contact;
+    name: input.name,
+    businessName: input.businessName || input.name,
+    relationship: input.relationship || 'Client',
+    importantDate: monthDay,
+    importantDateLabel: input.importantDateLabel || 'Client Milestone',
+    importantDateYear: input.importantDateYear || '',
+    businessNotes: input.businessNotes || '',
+    phone: input.phone || '',
+    email: input.email || '',
+    channels: input.channels || '',
+    accountTier: input.accountTier || 'Standard',
+  };
+  try {
+    await setDoc(doc(db, 'business_contacts', id), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const occId = `occ_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    await setDoc(doc(db, 'special_occasions', occId), {
+      ownerId: uid,
+      category: 'business',
+      contactId: id,
+      contactName: input.name,
+      title: `${input.name} · ${input.importantDateLabel || 'Client Milestone'}`,
+      occasionType: 'Customer Milestone',
+      monthDay,
+      year: input.importantDateYear || '',
+      notes: input.businessNotes || '',
+      reminderDaysBefore: 2,
+      preferredChannel: 'email',
+      autoSend: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { id, ...payload } as BusinessContact;
+  } catch {
+    await apiPost('/api/mobile/contacts', {
+      category: 'business',
+      name: input.name,
+      businessName: input.businessName,
+      relationship: input.relationship,
+      importantDate: monthDay,
+      importantDateLabel: input.importantDateLabel,
+      notes: input.businessNotes,
+      phone: input.phone,
+      email: input.email,
+    });
+    return { id, ...payload } as BusinessContact;
+  }
 }
 
 export async function removeContact(category: ContactCategory, id: string) {
   const col = category === 'personal' ? 'personal_contacts' : 'business_contacts';
-  await deleteDoc(doc(db, col, id));
+  try {
+    await deleteDoc(doc(db, col, id));
+  } catch {
+    await apiDelete(`/api/mobile/contacts/${category}/${encodeURIComponent(id)}`);
+  }
 }

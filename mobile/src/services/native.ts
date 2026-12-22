@@ -105,12 +105,14 @@ export async function importPhoneContacts(limit = 50): Promise<
   return data
     .filter((c) => Boolean(c.name?.trim()))
     .map((c) => {
-      const mm = c.birthday?.month !== undefined ? String(c.birthday.month + 1).padStart(2, '0') : '01';
-      const dd = c.birthday?.day !== undefined ? String(c.birthday.day).padStart(2, '0') : '01';
+      const mRaw = c.birthday?.month !== undefined ? Number(c.birthday.month) + 1 : 1;
+      const dRaw = c.birthday?.day !== undefined ? Number(c.birthday.day) : 1;
+      const mm = String(mRaw >= 1 && mRaw <= 12 ? mRaw : 1).padStart(2, '0');
+      const dd = String(dRaw >= 1 && dRaw <= 31 ? dRaw : 1).padStart(2, '0');
       return {
-        name: c.name!.trim(),
-        phone: c.phoneNumbers?.[0]?.number || '',
-        email: c.emails?.[0]?.email || '',
+        name: c.name!.trim().slice(0, 120),
+        phone: (c.phoneNumbers?.[0]?.number || '').trim().slice(0, 40),
+        email: (c.emails?.[0]?.email || '').trim().slice(0, 160),
         importantDate: `${mm}-${dd}`,
       };
     });

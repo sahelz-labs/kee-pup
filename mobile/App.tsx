@@ -49,14 +49,12 @@ import { SettingsTab, type MobileSupportTicket } from './src/screens/SettingsTab
 import { SetupScreen } from './src/screens/SetupScreen';
 import {
   apiPost,
-  ensureFreeTrial,
-  ensureUserProfile,
-  fetchPublicConfig,
   loadOfflineCache,
-  loadWorkspace,
   saveBusinessContact,
   saveOfflineCache,
   savePersonalContact,
+  syncWorkspaceOnline,
+  fetchPublicConfig,
 } from './src/services/api';
 import {
   openChannelIntent,
@@ -243,33 +241,23 @@ function KeePupNativeApp() {
       setLoadingWorkspace(true);
       try {
         await flushOfflineQueue(firebaseUser.uid);
-        const [prof, sub, ws] = await Promise.all([
-          ensureUserProfile(
-            firebaseUser.uid,
-            firebaseUser.email || '',
-            firebaseUser.displayName || '',
-            firebaseUser.photoURL || '',
-          ),
-          ensureFreeTrial(firebaseUser.uid),
-          loadWorkspace(firebaseUser.uid),
-        ]);
-        setProfile(prof);
-        setSubscription(ws.subscription || sub);
+        const ws = await syncWorkspaceOnline(
+          firebaseUser.uid,
+          firebaseUser.email || '',
+          firebaseUser.displayName || '',
+          firebaseUser.photoURL || '',
+        );
+        setProfile(ws.profile);
+        setSubscription(ws.subscription);
         setPersonalContacts(ws.personalContacts);
         setBusinessContacts(ws.businessContacts);
         setOccasions(ws.occasions);
         setIsOffline(false);
 
-        await saveOfflineCache(firebaseUser.uid, {
-          profile: prof,
-          subscription: ws.subscription || sub,
-          personalContacts: ws.personalContacts,
-          businessContacts: ws.businessContacts,
-          occasions: ws.occasions,
-        });
+        await saveOfflineCache(firebaseUser.uid, ws);
         void scheduleOfflineOccasionReminders(ws.occasions);
         void refreshSupport();
-      } catch {
+      } catch (err) {
         const cached = await loadOfflineCache<{
           profile: UserProfile;
           subscription: UserSubscription | null;
@@ -285,7 +273,10 @@ function KeePupNativeApp() {
           setOccasions(cached.occasions);
           setIsOffline(true);
         } else {
-          showNotice('Could not sync workspace. Check your connection and retry.', 'err');
+          showNotice(
+            err instanceof Error ? err.message : 'Could not sync workspace. Check connection and tap Retry.',
+            'err',
+          );
         }
       } finally {
         setLoadingWorkspace(false);
@@ -311,7 +302,10 @@ function KeePupNativeApp() {
     return unsub;
   }, [loadUserWorkspace]);
 
-  const handleSaveContactOfflineAware = async (input: SaveContactInput) => {
+  const handleSaveContactOfflineAware = async (
+    input: SaveContactInput,
+    options?: { skipReload?: boolean },
+  ) => {
     if (!user) return;
     try {
       if (input.category === 'personal') {
@@ -343,7 +337,9 @@ function KeePupNativeApp() {
           accountTier: 'Standard',
         });
       }
-      await loadUserWorkspace(user);
+      if (!options?.skipReload) {
+        await loadUserWorkspace(user);
+      }
     } catch {
       // Queue locally for offline use & sync when back online
       const raw = await AsyncStorage.getItem(`@keepup_offline_queue_${user.uid}`);
@@ -450,10 +446,14 @@ function KeePupNativeApp() {
     voiceBriefingEnabled: boolean;
   }) => {
     if (!user || !profile) return;
-    await updateDoc(doc(db, 'users', user.uid), {
-      ...opts,
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        ...opts,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      await apiPost('/api/mobile/profile', opts);
+    }
     const updated = { ...profile, ...opts };
     setProfile(updated);
     void apiPost('/api/notifications/activity-email', {
@@ -465,10 +465,14 @@ function KeePupNativeApp() {
 
   const handleSaveProfile = async (updates: Partial<UserProfile>) => {
     if (!user || !profile) return;
-    await updateDoc(doc(db, 'users', user.uid), {
-      ...updates,
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        ...updates,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      await apiPost('/api/mobile/profile', updates);
+    }
     setProfile({ ...profile, ...updates });
   };
 
@@ -867,21 +871,24 @@ function KeePupNativeApp() {
       ) : null}
 
       {isOffline && (
-        <View
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => user && void loadUserWorkspace(user)}
           style={{
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'center',
             gap: 8,
             backgroundColor: palette.tealSoft,
-            paddingVertical: 7,
+            paddingVertical: 8,
+            paddingHorizontal: 14,
           }}
         >
           <WifiOff size={14} color={palette.teal} />
           <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '700' }}>
-            Offline Mode — Cached Data, Templates &amp; Local Reminders Active
+            Offline Mode · Tap here to reconnect &amp; sync
           </Text>
-        </View>
+        </TouchableOpacity>
       )}
 
       {/* Main Content */}
